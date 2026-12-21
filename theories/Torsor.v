@@ -8,19 +8,15 @@ From Stdlib Require Import ZArith Lia PeanoNat.
     - [nat]: Initial-object-equipped scope stack for local binders (index axis),
       with truncated subtraction [monus]. *)
 
-Module Type ORDERED_Z_TORSOR.
-  Parameter D : Type.
-  Parameter d_shift : D -> Z -> D.
-  Parameter d_diff : D -> D -> Z.
-
-  Axiom d_shift_zero : forall i : D, d_shift i 0%Z = i.
-  Axiom d_shift_add : forall (i : D) (k1 k2 : Z),
-    d_shift (d_shift i k1) k2 = d_shift i (k1 + k2)%Z.
-  Axiom d_diff_shift : forall (i : D) (k : Z),
-    d_diff (d_shift i k) i = k.
-  Axiom d_shift_diff : forall i j : D,
-    d_shift i (d_diff j i) = j.
-End ORDERED_Z_TORSOR.
+Record OrderedZTorsor := {
+  carrier : Type;
+  translate : carrier -> Z -> carrier;
+  difference : carrier -> carrier -> Z;
+  translate_zero : forall i, translate i 0%Z = i;
+  translate_add : forall i k l, translate (translate i k) l = translate i (k+l)%Z;
+  difference_translate : forall i k, difference (translate i k) i = k;
+  translate_difference : forall i j, translate i (difference j i) = j
+}.
 
 (** Concrete axiom-free realization of the ordered Z-torsor [D]. *)
 Record D : Type := mkD { d_hidden_coord : Z }.
@@ -63,6 +59,10 @@ Lemma d_shift_diff : forall i j : D,
 Proof.
   intros [z1] [z2]; unfold d_shift, d_diff; simpl; f_equal; lia.
 Qed.
+
+Definition d_ordered_z_torsor : OrderedZTorsor :=
+  Build_OrderedZTorsor D d_shift d_diff d_shift_zero d_shift_add
+    d_diff_shift d_shift_diff.
 
 (** All subsequent properties of [D] are derived purely from the 4 torsor laws. *)
 
