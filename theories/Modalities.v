@@ -1,26 +1,12 @@
 From Stdlib Require Import ZArith Lia PeanoNat.
 From VLN Require Import Torsor.
 
-(** * Presheaf Semantics of the Orthogonal 2-Axis Mode Theory [M_{D x N}]
-    Built on a general, axiom-free preorder & Galois-connection master engine:
-    1. Setoid-enriched covariant presheaves [Psh C], natural transformations
-       [NatTrans], natural isomorphisms [NatIso], pullbacks [PshPullback],
-       and adjunctions [Adjunction].
-    2. Master Precomposition Engine:
-       - [Precomp f : Psh C2 -> Psh C1] for any [MonotoneMap C1 C2]
-       - [Precomp_le_nt]: pointwise order [f <= g] induces a 2-cell [f^* A => g^* A]
-       - [Precomp_bimonotone_iso] & [Precomp_ext_iso]: mutual order / pointwise
-         equality induces [f^* A ~= g^* A] without [eq_rect] or [FunctionalExtensionality]
-       - [Precomp_comm_iso]: commuting monotone maps induce commuting modalities
-       - [Precomp_galois_adj]: any Galois connection [l -| r] on preorders lifts
-         automatically to a presheaf adjunction [r^* -| l^*].
-    3. Full 4-Mode Lattice ([ModeG], [ModeL], [ModeB], [ModeM]), cohesive
-       quadruple [Colim_idx -| Delta_idx -| Glob_idx -| Codisc_idx], level limit
-       [Delta_lvl -| Glob_lvl], bicyclic monoid laws, absorptions, annihilation,
-       finite-depth stabilization, orthogonal 2-axis commutativity, and the
-       Artin gluing open/closed fracture pullback square. *)
+(** * Covariant presheaves on the level and index axes
 
-(** ** 1. Preorders and Setoid-Enriched Covariant Presheaves *)
+    All equality of maps is pointwise in the target setoid. In particular,
+    transport along an order proof respects changes of that proof. Primitive
+    projections make reindexing by identities and composites compute by eta. *)
+Local Set Primitive Projections.
 
 Record Preorder : Type := {
   po_car   : Type;
@@ -52,6 +38,25 @@ Arguments psh_ty {C} _ _.
 Arguments psh_eqv {C} _ _ _ _.
 Arguments psh_act {C} _ _ _ _ _.
 
+Lemma psh_act_roundtrip {C : Preorder} (A : Psh C) (a b : po_car C)
+  (h : po_le C a b) (k : po_le C b a) (x : psh_ty A a) :
+  psh_eqv A a (psh_act A b a k (psh_act A a b h x)) x.
+Proof.
+  eapply psh_eqv_trans.
+  - exact (psh_act_comp C A a b a h k (po_refl C a) x).
+  - apply psh_act_id.
+Qed.
+
+Lemma psh_act_square {C : Preorder} (A : Psh C) (a b c d : po_car C)
+  (ab : po_le C a b) (bd : po_le C b d) (ac : po_le C a c) (cd : po_le C c d) x :
+  psh_eqv A d (psh_act A b d bd (psh_act A a b ab x))
+              (psh_act A c d cd (psh_act A a c ac x)).
+Proof.
+  eapply psh_eqv_trans.
+  - apply (psh_act_comp C A a b d ab bd (po_trans C a b d ab bd)).
+  - apply psh_eqv_sym, psh_act_comp.
+Qed.
+
 Record NatTrans {C : Preorder} (A B : Psh C) : Type := {
   nt_map    : forall c, psh_ty A c -> psh_ty B c;
   nt_proper : forall c x y, psh_eqv A c x y -> psh_eqv B c (nt_map c x) (nt_map c y);
@@ -61,8 +66,6 @@ Record NatTrans {C : Preorder} (A B : Psh C) : Type := {
 }.
 
 Arguments nt_map {C A B} _ _ _.
-
-Local Notation mk_nt M := (@Build_NatTrans _ _ _ M _ _).
 
 Definition nt_eqv {C : Preorder} {A B : Psh C} (f g : NatTrans A B) : Prop :=
   forall c (x : psh_ty A c), psh_eqv B c (nt_map f c x) (nt_map g c x).
@@ -115,6 +118,20 @@ Proof.
     eapply psh_eqv_trans; [apply nt_proper, (iso_from_to B E I2) | apply (iso_from_to A B I1)].
 Defined.
 
+(** A pointwise inverse of a natural map is automatically natural. *)
+Definition nat_iso_of_inverse {C : Preorder} {A B : Psh C} (f : NatTrans A B)
+  (g : forall c, psh_ty B c -> psh_ty A c)
+  (proper : forall c x y, psh_eqv B c x y -> psh_eqv A c (g c x) (g c y))
+  (fg : forall c y, psh_eqv B c (nt_map f c (g c y)) y)
+  (gf : forall c x, psh_eqv A c (g c (nt_map f c x)) x) : NatIso A B.
+Proof.
+  refine (@Build_NatIso _ A B f (@Build_NatTrans _ B A g proper _) fg gf).
+  intros c d h y.
+  eapply psh_eqv_trans; [apply psh_eqv_sym, gf |].
+  apply proper; eapply psh_eqv_trans; [apply psh_eqv_sym, nt_nat |].
+  apply psh_act_proper, fg.
+Defined.
+
 Definition PshTerminal (C : Preorder) : Psh C.
 Proof.
   refine {|
@@ -131,26 +148,25 @@ Record PullbackCarrier {C : Preorder} {X Y Z : Psh C}
   pb_coh : psh_eqv Z c (nt_map f c pb_fst) (nt_map g c pb_snd)
 }.
 
+Definition pullback_move {C : Preorder} {X Y Z : Psh C}
+  {f : NatTrans X Z} {g : NatTrans Y Z} {c d : po_car C}
+  (h : po_le C c d) (u : PullbackCarrier f g c) : PullbackCarrier f g d.
+Proof.
+  refine (@Build_PullbackCarrier C X Y Z f g d
+    (psh_act X c d h (pb_fst f g c u)) (psh_act Y c d h (pb_snd f g c u)) _).
+  eapply psh_eqv_trans; [apply psh_eqv_sym, nt_nat |].
+  eapply psh_eqv_trans; [apply psh_act_proper, (pb_coh f g c u) | apply nt_nat].
+Defined.
+
 Definition PshPullback {C : Preorder} {X Y Z : Psh C}
   (f : NatTrans X Z) (g : NatTrans Y Z) : Psh C.
 Proof.
-  assert (Hcoh : forall c1 c2 (H : po_le C c1 c2) (u : PullbackCarrier f g c1),
-    psh_eqv Z c2
-      (nt_map f c2 (psh_act X c1 c2 H (pb_fst f g c1 u)))
-      (nt_map g c2 (psh_act Y c1 c2 H (pb_snd f g c1 u)))).
-  { intros c1 c2 H u.
-    eapply psh_eqv_trans; [apply psh_eqv_sym, nt_nat |].
-    eapply psh_eqv_trans; [apply psh_act_proper, (pb_coh f g c1 u) | apply nt_nat]. }
   refine {|
     psh_ty := PullbackCarrier f g;
     psh_eqv := fun c u v =>
       psh_eqv X c (pb_fst f g c u) (pb_fst f g c v) /\
       psh_eqv Y c (pb_snd f g c u) (pb_snd f g c v);
-    psh_act := fun c1 c2 H u => {|
-      pb_fst := psh_act X c1 c2 H (pb_fst f g c1 u);
-      pb_snd := psh_act Y c1 c2 H (pb_snd f g c1 u);
-      pb_coh := Hcoh c1 c2 H u
-    |}
+    psh_act := fun c d h => pullback_move h
   |}.
   - intros c u; split; apply psh_eqv_refl.
   - intros c u v [H1 H2]; split; apply psh_eqv_sym; assumption.
@@ -160,15 +176,36 @@ Proof.
   - intros c1 c2 c3 H12 H23 H13 u; simpl; split; apply psh_act_comp.
 Defined.
 
+Definition pullback_pair {C : Preorder} {X Y Z W : Psh C}
+  (f : NatTrans X Z) (g : NatTrans Y Z) (a : NatTrans W X) (b : NatTrans W Y)
+  (H : nt_eqv (nt_comp f a) (nt_comp g b)) : NatTrans W (PshPullback f g).
+Proof.
+  refine (@Build_NatTrans _ W (PshPullback f g)
+    (fun c x => @Build_PullbackCarrier C X Y Z f g c (nt_map a c x) (nt_map b c x) (H c x)) _ _).
+  - intros c x y E; split; [exact (nt_proper _ _ a c x y E) | exact (nt_proper _ _ b c x y E)].
+  - intros c d h x; split; [exact (nt_nat _ _ a c d h x) | exact (nt_nat _ _ b c d h x)].
+Defined.
+
+(** Transposition is a setoid isomorphism natural in both arguments.
+    We give one naturality square in each direction. The inverse laws
+    give the opposite squares, and determine the two actions on maps. *)
 Record Adjunction {C1 C2 : Preorder}
   (F : Psh C1 -> Psh C2) (G : Psh C2 -> Psh C1) : Type := {
-  adj_r_tr  : forall (A : Psh C1) (B : Psh C2), NatTrans (F A) B -> NatTrans A (G B);
-  adj_l_tr  : forall (A : Psh C1) (B : Psh C2), NatTrans A (G B) -> NatTrans (F A) B;
-  adj_rl_id : forall A B (u : NatTrans (F A) B), nt_eqv (adj_l_tr A B (adj_r_tr A B u)) u;
-  adj_lr_id : forall A B (v : NatTrans A (G B)), nt_eqv (adj_r_tr A B (adj_l_tr A B v)) v
+  adj_r_tr : forall A B, NatTrans (F A) B -> NatTrans A (G B);
+  adj_l_tr : forall A B, NatTrans A (G B) -> NatTrans (F A) B;
+  adj_rl_id : forall A B u, nt_eqv (adj_l_tr A B (adj_r_tr A B u)) u;
+  adj_lr_id : forall A B v, nt_eqv (adj_r_tr A B (adj_l_tr A B v)) v;
+  adj_r_proper : forall A B u v, nt_eqv u v -> nt_eqv (adj_r_tr A B u) (adj_r_tr A B v);
+  adj_l_proper : forall A B u v, nt_eqv u v -> nt_eqv (adj_l_tr A B u) (adj_l_tr A B v);
+  adj_fmap : forall {X A}, NatTrans X A -> NatTrans (F X) (F A);
+  adj_gmap : forall {B Y}, NatTrans B Y -> NatTrans (G B) (G Y);
+  adj_r_pre : forall X A B (h : NatTrans X A) u,
+    nt_eqv (adj_r_tr X B (nt_comp u (adj_fmap h))) (nt_comp (adj_r_tr A B u) h);
+  adj_l_post : forall A B Y (h : NatTrans B Y) v,
+    nt_eqv (adj_l_tr A Y (nt_comp (adj_gmap h) v)) (nt_comp h (adj_l_tr A B v))
 }.
 
-(** ** 2. Master Precomposition & Galois-Connection Engine *)
+(** ** Reindexing along monotone maps *)
 
 Record MonotoneMap (C1 C2 : Preorder) : Type := {
   mm_fn   : po_car C1 -> po_car C2;
@@ -189,7 +226,6 @@ Definition mm_comp {C1 C2 C3 : Preorder}
   mm_mono := fun c1 c2 H => mm_mono g _ _ (mm_mono f c1 c2 H)
 |}.
 
-(** Master Precomposition Functor [f^* : Psh C2 -> Psh C1]. *)
 Definition Precomp {C1 C2 : Preorder} (f : MonotoneMap C1 C2) (A : Psh C2) : Psh C1.
 Proof.
   refine {|
@@ -225,7 +261,7 @@ Proof.
   - intros c x; simpl; apply (iso_from_to A B I (mm_fn f c) x).
 Defined.
 
-(** Master 2-Cell Generator: Pointwise order [f <= g] yields [f^* A => g^* A]. *)
+(** Covariance turns pointwise order into a natural transformation. *)
 Definition Precomp_le_nt {C1 C2 : Preorder} (f g : MonotoneMap C1 C2)
   (Hle : forall c, po_le C2 (mm_fn f c) (mm_fn g c))
   (A : Psh C2) : NatTrans (Precomp f A) (Precomp g A).
@@ -233,17 +269,11 @@ Proof.
   refine (@Build_NatTrans C1 (Precomp f A) (Precomp g A)
     (fun c x => psh_act A (mm_fn f c) (mm_fn g c) (Hle c) x) _ _).
   - intros c x y; simpl; apply (psh_act_proper C2 A).
-  - intros c1 c2 H x; simpl.
-    eapply psh_eqv_trans.
-    + apply (psh_act_comp C2 A _ _ _ (Hle c1) (mm_mono g c1 c2 H)
-               (po_trans C2 _ _ _ (Hle c1) (mm_mono g c1 c2 H))).
-    + apply psh_eqv_sym.
-      apply (psh_act_comp C2 A _ _ _ (mm_mono f c1 c2 H) (Hle c2)
-               (po_trans C2 _ _ _ (Hle c1) (mm_mono g c1 c2 H))).
+  - intros c1 c2 H x; apply (psh_act_square A (mm_fn f c1) (mm_fn g c1)
+      (mm_fn f c2) (mm_fn g c2)).
 Defined.
 
-(** Master Isomorphism Generator: Mutual pointwise order [f <= g /\ g <= f]
-    yields [f^* A ~= g^* A] with zero dependent casts or axioms. *)
+(** Mutual order suffices even on a non-antisymmetric base. *)
 Theorem Precomp_bimonotone_iso : forall {C1 C2 : Preorder}
   (f g : MonotoneMap C1 C2)
   (Hfg : forall c, po_le C2 (mm_fn f c) (mm_fn g c))
@@ -256,14 +286,8 @@ Proof.
     iso_to := Precomp_le_nt f g Hfg A;
     iso_from := Precomp_le_nt g f Hgf A
   |}.
-  - intros c y; simpl.
-    eapply psh_eqv_trans.
-    + apply (psh_act_comp C2 A _ _ _ (Hgf c) (Hfg c) (po_refl C2 (mm_fn g c))).
-    + apply psh_act_id.
-  - intros c x; simpl.
-    eapply psh_eqv_trans.
-    + apply (psh_act_comp C2 A _ _ _ (Hfg c) (Hgf c) (po_refl C2 (mm_fn f c))).
-    + apply psh_act_id.
+  - intros c y; apply (psh_act_roundtrip A).
+  - intros c x; apply (psh_act_roundtrip A).
 Defined.
 
 Corollary Precomp_ext_iso : forall {C1 C2 : Preorder}
@@ -277,31 +301,12 @@ Proof.
 Defined.
 
 Definition Precomp_id_iso {C : Preorder} (A : Psh C) :
-  NatIso (Precomp (mm_id C) A) A.
-Proof.
-  refine {|
-    iso_to := @Build_NatTrans C (Precomp (mm_id C) A) A
-                (fun c x => x) (fun c x y H => H)
-                (fun c1 c2 H x => psh_eqv_refl C A c2 _);
-    iso_from := @Build_NatTrans C A (Precomp (mm_id C) A)
-                  (fun c x => x) (fun c x y H => H)
-                  (fun c1 c2 H x => psh_eqv_refl C A c2 _)
-  |}; intros c x; simpl; apply psh_eqv_refl.
-Defined.
+  NatIso (Precomp (mm_id C) A) A := nat_iso_refl A.
 
 Definition Precomp_comp_iso {C1 C2 C3 : Preorder}
   (g : MonotoneMap C2 C3) (f : MonotoneMap C1 C2) (A : Psh C3) :
-  NatIso (Precomp (mm_comp g f) A) (Precomp f (Precomp g A)).
-Proof.
-  refine {|
-    iso_to := @Build_NatTrans C1 (Precomp (mm_comp g f) A) (Precomp f (Precomp g A))
-                (fun c x => x) (fun c x y H => H)
-                (fun c1 c2 H x => psh_eqv_refl C3 A _ _);
-    iso_from := @Build_NatTrans C1 (Precomp f (Precomp g A)) (Precomp (mm_comp g f) A)
-                  (fun c x => x) (fun c x y H => H)
-                  (fun c1 c2 H x => psh_eqv_refl C3 A _ _)
-  |}; intros c x; simpl; apply psh_eqv_refl.
-Defined.
+  NatIso (Precomp (mm_comp g f) A) (Precomp f (Precomp g A)) :=
+  nat_iso_refl (Precomp (mm_comp g f) A).
 
 Corollary Precomp_comm_iso : forall {C : Preorder}
   (f g : MonotoneMap C C)
@@ -310,71 +315,42 @@ Corollary Precomp_comm_iso : forall {C : Preorder}
   NatIso (Precomp g (Precomp f A)) (Precomp f (Precomp g A)).
 Proof.
   intros C f g Hcomm A.
-  eapply nat_iso_trans; [apply nat_iso_sym, Precomp_comp_iso |].
-  eapply nat_iso_trans; [apply (Precomp_ext_iso (mm_comp f g) (mm_comp g f) Hcomm A) |].
-  apply Precomp_comp_iso.
+  exact (Precomp_ext_iso (mm_comp f g) (mm_comp g f) Hcomm A).
 Defined.
 
-(** Master Galois-Connection Theorem:
-    Any preorder Galois connection [l -| r] lifts to [Precomp r -| Precomp l]. *)
+(** A Galois connection [l -| r] lifts to [Precomp r -| Precomp l]. *)
 Record GaloisConnection {C1 C2 : Preorder}
   (l : MonotoneMap C1 C2) (r : MonotoneMap C2 C1) : Type := {
   gc_iff : forall c1 c2, po_le C2 (mm_fn l c1) c2 <-> po_le C1 c1 (mm_fn r c2)
 }.
 
-Theorem Precomp_galois_adj : forall {C1 C2 : Preorder}
-  (l : MonotoneMap C1 C2) (r : MonotoneMap C2 C1),
-  GaloisConnection l r ->
+Theorem Precomp_galois_adj {C1 C2 : Preorder}
+  (l : MonotoneMap C1 C2) (r : MonotoneMap C2 C1) (gc : GaloisConnection l r) :
   Adjunction (Precomp r) (Precomp l).
 Proof.
-  intros C1 C2 l r Hgc.
-  assert (Hunit : forall c1, po_le C1 c1 (mm_fn r (mm_fn l c1)))
-    by (intros c1; apply (gc_iff l r Hgc); apply po_refl).
-  assert (Hcounit : forall c2, po_le C2 (mm_fn l (mm_fn r c2)) c2)
-    by (intros c2; apply (gc_iff l r Hgc); apply po_refl).
-  unshelve refine (@Build_Adjunction C1 C2 (Precomp r) (Precomp l)
-    (fun A B u =>
-      @Build_NatTrans C1 A (Precomp l B)
-        (fun c1 x => nt_map u (mm_fn l c1) (psh_act A c1 (mm_fn r (mm_fn l c1)) (Hunit c1) x)) _ _)
-    (fun A B v =>
-      @Build_NatTrans C2 (Precomp r A) B
-        (fun c2 y => psh_act B (mm_fn l (mm_fn r c2)) c2 (Hcounit c2) (nt_map v (mm_fn r c2) y)) _ _)
-    _ _).
-  - intros c1 x y Hxy; simpl; apply (nt_proper _ _ u), psh_act_proper; exact Hxy.
-  - intros c1 c1' H x; simpl.
-    eapply (psh_eqv_trans C2 B); [apply (nt_nat _ _ u _ _ (mm_mono l c1 c1' H)) |].
-    apply (nt_proper _ _ u); simpl.
-    eapply psh_eqv_trans.
-    + apply (psh_act_comp C1 A _ _ _ (Hunit c1) (mm_mono r _ _ (mm_mono l c1 c1' H))
-               (po_trans C1 _ _ _ H (Hunit c1'))).
-    + apply psh_eqv_sym.
-      apply (psh_act_comp C1 A _ _ _ H (Hunit c1') (po_trans C1 _ _ _ H (Hunit c1'))).
-  - intros c2 x y Hxy; simpl in *; apply psh_act_proper, (nt_proper _ _ v); exact Hxy.
-  - intros c2 c2' H y; simpl.
-    eapply psh_eqv_trans.
-    + apply (psh_act_comp C2 B _ _ _ (Hcounit c2) H (po_trans C2 _ _ _ (Hcounit c2) H)).
-    + eapply psh_eqv_trans.
-      * apply psh_eqv_sym.
-        apply (psh_act_comp C2 B _ _ _ (mm_mono l _ _ (mm_mono r c2 c2' H)) (Hcounit c2')
-                 (po_trans C2 _ _ _ (Hcounit c2) H)).
-      * apply psh_act_proper, (nt_nat _ _ v _ _ (mm_mono r c2 c2' H)).
-  - intros A B u c2 y; simpl.
-    eapply psh_eqv_trans; [apply (nt_nat _ _ u _ _ (Hcounit c2)) |].
-    apply (nt_proper _ _ u); simpl.
-    eapply psh_eqv_trans.
-    + apply (psh_act_comp C1 A _ _ _ (Hunit (mm_fn r c2)) (mm_mono r _ _ (Hcounit c2))
-               (po_refl C1 (mm_fn r c2))).
-    + apply psh_act_id.
-  - intros A B v c1 x; simpl.
-    eapply psh_eqv_trans.
-    + apply psh_act_proper, psh_eqv_sym, (nt_nat _ _ v _ _ (Hunit c1)).
-    + simpl; eapply psh_eqv_trans.
-      * apply (psh_act_comp C2 B _ _ _ (mm_mono l _ _ (Hunit c1)) (Hcounit (mm_fn l c1))
-                 (po_refl C2 (mm_fn l c1))).
-      * apply psh_act_id.
+  pose (eta := fun a => proj1 (gc_iff l r gc a _) (po_refl C2 (mm_fn l a))).
+  pose (eps := fun b => proj2 (gc_iff l r gc _ b) (po_refl C1 (mm_fn r b))).
+  refine (@Build_Adjunction C1 C2 (Precomp r) (Precomp l)
+    (fun A B u => nt_comp (Precomp_nt l u)
+      (Precomp_le_nt (mm_id C1) (mm_comp r l) eta A))
+    (fun A B v => nt_comp
+      (Precomp_le_nt (mm_comp l r) (mm_id C2) eps B) (Precomp_nt r v))
+    _ _ _ _ (@Precomp_nt _ _ r) (@Precomp_nt _ _ l) _ _).
+  - intros A B u b y.
+    eapply (psh_eqv_trans C2 B); [apply (nt_nat _ _ u _ _ (eps b)) |].
+    apply (nt_proper _ _ u b), (psh_act_roundtrip A).
+  - intros A B v a x.
+    eapply (psh_eqv_trans C2 B).
+    + apply (psh_act_proper C2 B _ _ (eps _) (eps _)), psh_eqv_sym, (nt_nat _ _ v _ _ (eta a)).
+    + apply (psh_act_roundtrip B).
+  - intros A B u v H a x; apply (H (mm_fn l a)).
+  - intros A B u v H b y; apply (psh_act_proper C2 B), (H (mm_fn r b)).
+  - intros X A B h u a x; apply (nt_proper _ _ u (mm_fn l a)).
+    apply (psh_eqv_sym C1 A), (nt_nat _ _ h).
+  - intros A B Y h v b y; apply (nt_nat _ _ h).
 Defined.
 
-(** ** 3. The 4-Mode Base Preorders: [1], [D], [N], and [D x N] *)
+(** ** The four modes and their base maps *)
 
 Definition UnitPreorder : Preorder := {|
   po_car := unit;
@@ -397,8 +373,7 @@ Definition NatPreorder : Preorder := {|
   po_trans := Nat.le_trans
 |}.
 
-Definition dn_le (s1 s2 : D * nat) : Prop :=
-  d_le (fst s1) (fst s2) /\ snd s1 <= snd s2.
+Definition dn_le := state_le.
 
 Lemma dn_le_refl : forall s, dn_le s s.
 Proof.
@@ -423,89 +398,87 @@ Definition ModeL := Psh DPreorder.
 Definition ModeB := Psh NatPreorder.
 Definition ModeM := Psh DNPreorder.
 
-(** ** 4. Base Monotone Maps Between Preorders *)
+Definition mm_fst_DN :=
+  @Build_MonotoneMap DNPreorder DPreorder fst (fun _ _ '(conj h _) => h).
 
-Definition mm_fst_DN : MonotoneMap DNPreorder DPreorder := {|
-  mm_fn := fst;
-  mm_mono := fun _ _ H => proj1 H
-|}.
+Definition mm_zero_DN :=
+  @Build_MonotoneMap DPreorder DNPreorder (fun i => (i, 0))
+    (fun _ _ Hd => conj Hd (Nat.le_refl 0)).
 
-Definition mm_zero_DN : MonotoneMap DPreorder DNPreorder := {|
-  mm_fn := fun i => (i, 0);
-  mm_mono := fun _ _ Hd => conj Hd (Nat.le_refl 0)
-|}.
+Definition mm_snd_DN :=
+  @Build_MonotoneMap DNPreorder NatPreorder snd (fun _ _ '(conj _ p) => p).
 
-Definition mm_snd_DN : MonotoneMap DNPreorder NatPreorder := {|
-  mm_fn := snd;
-  mm_mono := fun _ _ H => proj2 H
-|}.
+Definition mm_unit_L :=
+  @Build_MonotoneMap DPreorder UnitPreorder (fun _ => tt) (fun _ _ _ => I).
 
-Definition mm_sh_lvl (k : Z) : MonotoneMap DNPreorder DNPreorder.
-Proof.
-  refine {| mm_fn := fun s => (d_shift (fst s) k, snd s) |}.
-  intros [i1 n1] [i2 n2] [Hd Hn]; split; [apply d_le_shift_iff; exact Hd | exact Hn].
-Defined.
+Definition mm_sh_lvl (k : Z) :=
+  @Build_MonotoneMap DNPreorder DNPreorder (fun s => (d_shift (fst s) k, snd s))
+    (fun s t '(conj h p) => conj (proj2 (d_le_shift_iff _ _ k) h) p).
 
-Definition mm_next_idx (m : nat) : MonotoneMap DNPreorder DNPreorder.
-Proof.
-  refine {| mm_fn := fun s => (fst s, snd s + m) |}.
-  intros [i1 n1] [i2 n2] [Hd Hn]; split; [exact Hd | lia].
-Defined.
+Definition NatMap := MonotoneMap NatPreorder NatPreorder.
 
-Definition mm_fresh_idx (m : nat) : MonotoneMap DNPreorder DNPreorder.
-Proof.
-  refine {| mm_fn := fun s => (fst s, snd s - m) |}.
-  intros [i1 n1] [i2 n2] [Hd Hn]; split; [exact Hd | lia].
-Defined.
+Definition lift_idx (g : NatMap) :=
+  @Build_MonotoneMap DNPreorder DNPreorder (fun s => (fst s, mm_fn g (snd s)))
+    (fun s t H => conj (mm_mono mm_fst_DN s t H)
+      (mm_mono g _ _ (mm_mono mm_snd_DN s t H))).
 
-Definition mm_box_idx : MonotoneMap DNPreorder DNPreorder :=
-  mm_comp mm_zero_DN mm_fst_DN.
+Definition add_idx (m : nat) :=
+  @Build_MonotoneMap NatPreorder NatPreorder (fun n => n + m)
+    (fun n p => proj1 (Nat.add_le_mono_r n p m)).
 
-Definition mm_open_idx1 : MonotoneMap DNPreorder DNPreorder.
-Proof.
-  refine {| mm_fn := fun s => (fst s, Nat.max 1 (snd s)) |}.
-  intros [i1 n1] [i2 n2] [Hd Hn]; split; [exact Hd | lia].
-Defined.
+Definition monus_idx (m : nat) :=
+  @Build_MonotoneMap NatPreorder NatPreorder (fun n => monus n m)
+    (fun n p => Nat.sub_le_mono_r n p m).
 
-(** ** 5. Cross-Mode Functors & Cohesive / Limit Adjunctions *)
+Definition zero_idx :=
+  @Build_MonotoneMap NatPreorder NatPreorder (fun _ => 0) (fun _ _ _ => Nat.le_refl 0).
+
+Definition open_idx :=
+  @Build_MonotoneMap NatPreorder NatPreorder (Nat.max 1)
+    (fun n p => Nat.max_le_compat_l n p 1).
+
+Definition mm_next_idx m := lift_idx (add_idx m).
+Definition mm_fresh_idx m := lift_idx (monus_idx m).
+Definition mm_box_idx := mm_comp mm_zero_DN mm_fst_DN.
+Definition mm_open_idx1 := lift_idx open_idx.
+
+(** ** The index adjunctions and the two level limits *)
 
 Definition Delta_idx_LM : ModeL -> ModeM := Precomp mm_fst_DN.
 Definition Glob_idx_ML  : ModeM -> ModeL := Precomp mm_zero_DN.
 Definition Delta_lvl_BM : ModeB -> ModeM := Precomp mm_snd_DN.
 
-(** Right Kan extension [Codisc_idx_LM] along [mm_zero_DN]. *)
+(** The right extension from depth zero is terminal at every positive depth. *)
+Definition closed_slice (L : ModeL) (n : nat) : ModeL :=
+  match n with 0 => L | S _ => PshTerminal DPreorder end.
+
+Definition closed_act (L : ModeL) (i j : D) (h : d_le i j)
+  (n m : nat) (p : n <= m) :
+  psh_ty (closed_slice L n) i -> psh_ty (closed_slice L m) j.
+Proof.
+  destruct m as [|m].
+  - destruct n as [|n].
+    + exact (psh_act L i j h).
+    + exact (False_rect _ (Nat.nle_succ_0 n p)).
+  - exact (fun _ => tt).
+Defined.
+
 Definition Codisc_idx_LM (L : ModeL) : ModeM.
 Proof.
-  refine {|
-    psh_ty := fun s => match snd s with 0 => psh_ty L (fst s) | S _ => unit end;
-    psh_eqv := fun s =>
-      match snd s as n return
-        (match n with 0 => psh_ty L (fst s) | S _ => unit end ->
-         match n with 0 => psh_ty L (fst s) | S _ => unit end -> Prop)
-      with
-      | 0 => psh_eqv L (fst s)
-      | S _ => fun _ _ => True
-      end;
-    psh_act := fun s1 s2 H =>
-      match snd s1 as n1, snd s2 as n2 return
-        (n1 <= n2 ->
-         match n1 with 0 => psh_ty L (fst s1) | S _ => unit end ->
-         match n2 with 0 => psh_ty L (fst s2) | S _ => unit end)
-      with
-      | 0, 0 => fun _ x => psh_act L (fst s1) (fst s2) (proj1 H) x
-      | 0, S _ => fun _ _ => tt
-      | S _, 0 => fun Hle _ => False_rect _ (Nat.nle_succ_0 _ Hle)
-      | S _, S _ => fun _ _ => tt
-      end (proj2 H)
-  |}.
-  - intros [i [|n]] x; simpl; [apply psh_eqv_refl | exact I].
-  - intros [i [|n]] x y; simpl; [apply psh_eqv_sym | auto].
-  - intros [i [|n]] x y z; simpl; [apply psh_eqv_trans | auto].
-  - intros [i1 [|n1]] [i2 [|n2]] [Hd1 Hn1] [Hd2 Hn2] x y Hxy; simpl in *;
-      try exact I; try (exfalso; lia); apply psh_act_proper; exact Hxy.
-  - intros [i [|n]] [Hd Hn] x; simpl; [apply psh_act_id | exact I].
-  - intros [i1 [|n1]] [i2 [|n2]] [i3 [|n3]] [Hd12 Hn12] [Hd23 Hn23] [Hd13 Hn13] x;
-      simpl in *; try exact I; try (exfalso; lia); apply psh_act_comp.
+  refine (@Build_Psh DNPreorder
+    (fun s => psh_ty (closed_slice L (snd s)) (fst s))
+    (fun s => psh_eqv (closed_slice L (snd s)) (fst s))
+    _ _ _
+    (fun s t H => closed_act L _ _ (mm_mono mm_fst_DN s t H)
+      _ _ (mm_mono mm_snd_DN s t H)) _ _ _).
+  - intros; apply psh_eqv_refl.
+  - intros; apply psh_eqv_sym; assumption.
+  - intros; eapply psh_eqv_trans; eassumption.
+  - intros [i n] [j [|m]] [h p] [k q] x y E; [|exact I].
+    destruct n; [apply (psh_act_proper _ L); exact E | inversion p].
+  - intros [i [|n]] H x; [apply (psh_act_id _ L) | exact I].
+  - intros [i n] [j m] [k [|r]] [h p] [l q] H x; [|exact I].
+    destruct m; [destruct n | inversion q]; [apply (psh_act_comp _ L) | inversion p].
 Defined.
 
 (** Directed colimit [Colim_idx_ML] along [(N, <=)]. *)
@@ -514,262 +487,286 @@ Record ColimIdxCarrier (A : ModeM) (i : D) : Type := {
   colim_val   : psh_ty A (i, colim_stage)
 }.
 
+Definition colim_at {A : ModeM} {i : D} (u : ColimIdxCarrier A i)
+  (k : nat) (p : colim_stage A i u <= k) :=
+  psh_act A (i, colim_stage A i u) (i, k) (conj (d_le_refl i) p) (colim_val A i u).
+
 Definition colim_idx_eqv (A : ModeM) (i : D) (u v : ColimIdxCarrier A i) : Prop :=
-  exists (k : nat) (Hu : colim_stage A i u <= k) (Hv : colim_stage A i v <= k),
-    psh_eqv A (i, k)
-      (psh_act A (i, colim_stage A i u) (i, k) (conj (d_le_refl i) Hu) (colim_val A i u))
-      (psh_act A (i, colim_stage A i v) (i, k) (conj (d_le_refl i) Hv) (colim_val A i v)).
+  exists k p q, psh_eqv A (i, k) (colim_at u k p) (colim_at v k q).
+
+Lemma colim_later {A : ModeM} {i : D} (u v : ColimIdxCarrier A i)
+  (k l : nat) (h : k <= l) p q r s :
+  psh_eqv A (i, k) (colim_at u k p) (colim_at v k q) ->
+  psh_eqv A (i, l) (colim_at u l r) (colim_at v l s).
+Proof.
+  intro E; unfold colim_at in *.
+  eapply psh_eqv_trans.
+  - apply psh_eqv_sym, (psh_act_comp _ A (i, colim_stage A i u) (i, k) (i, l)
+      (conj (d_le_refl i) p) (conj (d_le_refl i) h)).
+  - eapply psh_eqv_trans; [apply (psh_act_proper _ A (i, k) (i, l) _ (conj (d_le_refl i) h)), E |].
+    apply psh_act_comp.
+Qed.
+
+Definition colim_move {A : ModeM} {i j : D} (h : d_le i j)
+  (u : ColimIdxCarrier A i) : ColimIdxCarrier A j :=
+  Build_ColimIdxCarrier A j (colim_stage A i u)
+    (psh_act A (i, colim_stage A i u) (j, colim_stage A i u)
+      (conj h (Nat.le_refl _)) (colim_val A i u)).
+
+Lemma colim_at_move {A : ModeM} {i j : D} (h : d_le i j)
+  (u : ColimIdxCarrier A i) k p :
+  psh_eqv A (j, k) (colim_at (colim_move h u) k p)
+    (psh_act A (i, k) (j, k) (conj h (Nat.le_refl k)) (colim_at u k p)).
+Proof. apply (psh_act_square A (i, _) (j, _) (i, k) (j, k)). Qed.
 
 Definition Colim_idx_ML (A : ModeM) : ModeL.
 Proof.
-  refine {|
-    psh_ty := ColimIdxCarrier A;
-    psh_eqv := colim_idx_eqv A;
-    psh_act := fun i1 i2 H u => {|
-      colim_stage := colim_stage A i1 u;
-      colim_val := psh_act A (i1, colim_stage A i1 u) (i2, colim_stage A i1 u)
-                     (conj H (Nat.le_refl _)) (colim_val A i1 u)
-    |}
-  |}.
+  refine (@Build_Psh DPreorder (ColimIdxCarrier A) (colim_idx_eqv A) _ _ _
+    (fun i j h => colim_move h) _ _ _).
   - intros i [n x]; exists n, (Nat.le_refl n), (Nat.le_refl n); apply psh_eqv_refl.
-  - intros i u v [k [Hu [Hv Heq]]]; exists k, Hv, Hu; apply psh_eqv_sym; exact Heq.
-  - intros i u v w [k1 [Hu1 [Hv1 H12]]] [k2 [Hv2 [Hw2 H23]]].
-    set (k := Nat.max k1 k2).
-    assert (Hk1 : k1 <= k) by apply Nat.le_max_l.
-    assert (Hk2 : k2 <= k) by apply Nat.le_max_r.
-    assert (Huk : colim_stage A i u <= k) by lia.
-    assert (Hwk : colim_stage A i w <= k) by lia.
-    assert (Hvk : colim_stage A i v <= k) by lia.
-    exists k, Huk, Hwk.
+  - intros i u v [k [p [q E]]]; exists k, q, p; apply psh_eqv_sym, E.
+  - intros i u v w [k [p [q E]]] [l [r [s F]]].
+    pose (h := Nat.le_max_l k l); pose (j := Nat.le_max_r k l).
+    exists (Nat.max k l), (Nat.le_trans _ _ _ p h), (Nat.le_trans _ _ _ s j).
     eapply psh_eqv_trans.
-    + apply psh_eqv_sym, (psh_act_comp DNPreorder A (i, _) (i, k1) (i, k)
-        (conj (d_le_refl i) Hu1) (conj (d_le_refl i) Hk1) (conj (d_le_refl i) Huk)).
-    + eapply psh_eqv_trans; [apply psh_act_proper, H12 |].
-      eapply psh_eqv_trans.
-      * apply (psh_act_comp DNPreorder A (i, _) (i, k1) (i, k)
-          (conj (d_le_refl i) Hv1) (conj (d_le_refl i) Hk1) (conj (d_le_refl i) Hvk)).
-      * eapply psh_eqv_trans.
-        -- apply psh_eqv_sym, (psh_act_comp DNPreorder A (i, _) (i, k2) (i, k)
-             (conj (d_le_refl i) Hv2) (conj (d_le_refl i) Hk2) (conj (d_le_refl i) Hvk)).
-        -- eapply psh_eqv_trans; [apply psh_act_proper, H23 |].
-           apply (psh_act_comp DNPreorder A (i, _) (i, k2) (i, k)
-             (conj (d_le_refl i) Hw2) (conj (d_le_refl i) Hk2) (conj (d_le_refl i) Hwk)).
-  - intros i1 i2 H1 H2 u v [k [Hu [Hv Heq]]]; simpl; exists k, Hu, Hv.
-    eapply psh_eqv_trans.
-    + apply (psh_act_comp DNPreorder A (i1, _) (i2, _) (i2, k)
-        (conj H1 (Nat.le_refl _)) (conj (d_le_refl i2) Hu) (conj H1 Hu)).
-    + eapply psh_eqv_trans.
-      * apply psh_eqv_sym, (psh_act_comp DNPreorder A (i1, _) (i1, k) (i2, k)
-          (conj (d_le_refl i1) Hu) (conj H1 (Nat.le_refl k)) (conj H1 Hu)).
-      * eapply psh_eqv_trans.
-        -- apply (psh_act_proper DNPreorder A (i1, k) (i2, k)
-             (conj H1 (Nat.le_refl k)) (conj H2 (Nat.le_refl k))), Heq.
-        -- eapply psh_eqv_trans.
-           ++ apply (psh_act_comp DNPreorder A (i1, _) (i1, k) (i2, k)
-                (conj (d_le_refl i1) Hv) (conj H2 (Nat.le_refl k)) (conj H2 Hv)).
-           ++ apply psh_eqv_sym, (psh_act_comp DNPreorder A (i1, _) (i2, _) (i2, k)
-                (conj H2 (Nat.le_refl _)) (conj (d_le_refl i2) Hv) (conj H2 Hv)).
-  - intros i H [n x]; simpl; exists n, (Nat.le_refl n), (Nat.le_refl n).
-    eapply psh_eqv_trans; [apply psh_act_id |].
-    eapply psh_eqv_trans; [apply psh_act_id | apply psh_eqv_sym, psh_act_id].
-  - intros i1 i2 i3 H12 H23 H13 [n x]; simpl; exists n, (Nat.le_refl n), (Nat.le_refl n).
-    apply psh_act_proper, psh_act_comp.
+    + apply (colim_later u v k _ h p q _ (Nat.le_trans _ _ _ q h)), E.
+    + apply (colim_later v w l _ j r s), F.
+  - intros i j h h' u v [k [p [q E]]]; exists k, p, q.
+    eapply psh_eqv_trans; [apply (colim_at_move h u) |].
+    eapply psh_eqv_trans; [|apply psh_eqv_sym, (colim_at_move h' v)].
+    apply psh_act_proper, E.
+  - intros i h [n x]; exists n, (Nat.le_refl n), (Nat.le_refl n).
+    apply (psh_act_proper _ A), (psh_act_id _ A).
+  - intros i j k h l p [n x]; exists n, (Nat.le_refl n), (Nat.le_refl n).
+    apply (psh_act_proper _ A), (psh_act_comp _ A).
 Defined.
 
-(** Level limit [Glob_lvl_MB : ModeM -> ModeB], [(Glob_lvl_MB A)(n) = lim_{j in D} A(j, n)]. *)
-Record LimDCarrier (A : ModeM) (n : nat) : Type := {
-  lim_sec : forall j : D, psh_ty A (j, n);
-  lim_coh : forall j1 j2 (Hd : d_le j1 j2),
-              psh_eqv A (j2, n)
-                (psh_act A (j1, n) (j2, n) (conj Hd (Nat.le_refl n)) (lim_sec j1))
-                (lim_sec j2)
+(** Both level limits are sets of compatible sections. The action on
+    sections is also used to move between slices of the product. *)
+Record Sections {C : Preorder} (L : Psh C) : Type := {
+  sec : forall i, psh_ty L i;
+  sec_coh : forall i j h, psh_eqv L j (psh_act L i j h (sec i)) (sec j)
 }.
+Arguments sec {C L} _ _.
+Arguments sec_coh {C L} _ _ _ _.
+
+Definition map_sections {C : Preorder} {L K : Psh C}
+  (f : NatTrans L K) (s : Sections L) : Sections K.
+Proof.
+  refine {| sec := fun i => nt_map f i (sec s i) |}.
+  intros i j h; eapply psh_eqv_trans; [apply nt_nat | apply nt_proper, sec_coh].
+Defined.
+
+Definition mm_slice (n : nat) :=
+  @Build_MonotoneMap DPreorder DNPreorder (fun i => (i, n))
+    (fun _ _ h => conj h (Nat.le_refl n)).
 
 Definition Glob_lvl_MB (A : ModeM) : ModeB.
 Proof.
-  assert (Hcoh : forall n1 n2 (Hn : n1 <= n2) (s : LimDCarrier A n1) j1 j2 (Hd : d_le j1 j2),
-    psh_eqv A (j2, n2)
-      (psh_act A (j1, n2) (j2, n2) (conj Hd (Nat.le_refl n2))
-         (psh_act A (j1, n1) (j1, n2) (conj (d_le_refl j1) Hn) (lim_sec A n1 s j1)))
-      (psh_act A (j2, n1) (j2, n2) (conj (d_le_refl j2) Hn) (lim_sec A n1 s j2))).
-  { intros n1 n2 Hn s j1 j2 Hd.
-    eapply psh_eqv_trans.
-    + apply (psh_act_comp DNPreorder A (j1, n1) (j1, n2) (j2, n2)
-        (conj (d_le_refl j1) Hn) (conj Hd (Nat.le_refl n2)) (conj Hd Hn)).
-    + eapply psh_eqv_trans.
-      * apply psh_eqv_sym, (psh_act_comp DNPreorder A (j1, n1) (j2, n1) (j2, n2)
-          (conj Hd (Nat.le_refl n1)) (conj (d_le_refl j2) Hn) (conj Hd Hn)).
-      * apply psh_act_proper, (lim_coh A n1 s j1 j2 Hd). }
-  refine {|
-    psh_ty := LimDCarrier A;
-    psh_eqv := fun n s1 s2 => forall j : D, psh_eqv A (j, n) (lim_sec A n s1 j) (lim_sec A n s2 j);
-    psh_act := fun n1 n2 Hn s => {|
-      lim_sec := fun j => psh_act A (j, n1) (j, n2) (conj (d_le_refl j) Hn) (lim_sec A n1 s j);
-      lim_coh := Hcoh n1 n2 Hn s
-    |}
-  |}.
-  - intros n s j; apply psh_eqv_refl.
-  - intros n s1 s2 H j; apply psh_eqv_sym, H.
-  - intros n s1 s2 s3 H12 H23 j; eapply psh_eqv_trans; eauto.
-  - intros n1 n2 H1 H2 s1 s2 Hs j; simpl; apply psh_act_proper, Hs.
-  - intros n H s j; simpl; apply (psh_act_id DNPreorder A (j, n)).
-  - intros n1 n2 n3 H12 H23 H13 s j; simpl; apply (psh_act_comp DNPreorder A (j, n1) (j, n2) (j, n3)).
+  refine (@Build_Psh NatPreorder
+    (fun n => Sections (Precomp (mm_slice n) A))
+    (fun n s t => forall i, psh_eqv A (i, n) (sec s i) (sec t i))
+    _ _ _
+    (fun n m h => map_sections (Precomp_le_nt (mm_slice n) (mm_slice m)
+      (fun i => conj (d_le_refl i) h) A)) _ _ _).
+  - intros n s i; apply psh_eqv_refl.
+  - intros n s t E i; apply psh_eqv_sym, E.
+  - intros n s t u E F i; eapply psh_eqv_trans; [apply E | apply F].
+  - intros n m h k s t E i; apply (psh_act_proper _ A), E.
+  - intros n h s i; apply (psh_act_id _ A).
+  - intros n m l h k p s i; apply (psh_act_comp _ A (i,n) (i,m) (i,l)).
 Defined.
-
-(** Global corner [ModeG <-> ModeL]: [Delta_GL -| Glob_LG]. *)
-Definition mm_unit_L : MonotoneMap DPreorder UnitPreorder := {|
-  mm_fn := fun _ => tt;
-  mm_mono := fun _ _ _ => I
-|}.
 
 Definition Delta_GL : ModeG -> ModeL := Precomp mm_unit_L.
 
-Record LimLCarrier (L : ModeL) : Type := {
-  liml_sec : forall j : D, psh_ty L j;
-  liml_coh : forall j1 j2 (Hd : d_le j1 j2),
-               psh_eqv L j2 (psh_act L j1 j2 Hd (liml_sec j1)) (liml_sec j2)
-}.
-
 Definition Glob_LG (L : ModeL) : ModeG.
 Proof.
-  refine {|
-    psh_ty := fun _ => LimLCarrier L;
-    psh_eqv := fun _ s1 s2 => forall j : D, psh_eqv L j (liml_sec L s1 j) (liml_sec L s2 j);
-    psh_act := fun _ _ _ s => s
-  |}.
-  - intros [] s j; apply psh_eqv_refl.
-  - intros [] s1 s2 H j; apply psh_eqv_sym, H.
-  - intros [] s1 s2 s3 H12 H23 j; eapply psh_eqv_trans; eauto.
-  - intros [] [] _ _ s1 s2 Hs j; exact (Hs j).
-  - intros [] _ s j; apply psh_eqv_refl.
-  - intros [] [] [] _ _ _ s j; apply psh_eqv_refl.
+  refine (@Build_Psh UnitPreorder (fun _ => Sections L)
+    (fun _ s t => forall i, psh_eqv L i (sec s i) (sec t i))
+    _ _ _ (fun _ _ _ s => s) _ _ _).
+  - intros u s i; apply psh_eqv_refl.
+  - intros u s t E i; apply psh_eqv_sym, E.
+  - intros u s t v E F i; eapply psh_eqv_trans; [apply E | apply F].
+  - intros u v h k s t E; exact E.
+  - intros u h s i; apply psh_eqv_refl.
+  - intros u v w h k p s i; apply psh_eqv_refl.
 Defined.
 
 (** Cross-mode adjunction proofs *)
 
-Theorem adj_colim_delta_idx : Adjunction Colim_idx_ML Delta_idx_LM.
+Definition colim_unit (A : ModeM) : NatTrans A (Delta_idx_LM (Colim_idx_ML A)).
 Proof.
-  unshelve refine (@Build_Adjunction DNPreorder DPreorder Colim_idx_ML Delta_idx_LM
-    (fun A L f =>
-      @Build_NatTrans DNPreorder A (Delta_idx_LM L)
-        (fun s x => nt_map f (fst s) {| colim_stage := snd s; colim_val := x |}) _ _)
-    (fun A L g =>
-      @Build_NatTrans DPreorder (Colim_idx_ML A) L
-        (fun i u => nt_map g (i, colim_stage A i u) (colim_val A i u)) _ _)
-    _ _).
-  - intros [i n] x y Hxy; simpl; apply (nt_proper _ _ f i).
-    exists n, (Nat.le_refl n), (Nat.le_refl n); apply psh_act_proper; exact Hxy.
-  - intros [i1 n1] [i2 n2] [Hd Hn] x; simpl.
-    eapply psh_eqv_trans; [apply (nt_nat _ _ f i1 i2 Hd) |].
-    apply (nt_proper _ _ f i2); simpl; exists n2, Hn, (Nat.le_refl n2).
+  refine (@Build_NatTrans _ A (Delta_idx_LM (Colim_idx_ML A))
+    (fun s => match s as t return psh_ty A t -> ColimIdxCarrier A (fst t) with
+              | (i,n) => Build_ColimIdxCarrier A i n end) _ _).
+  - intros [i n] x y E; exists n, (Nat.le_refl n), (Nat.le_refl n).
+    apply (psh_act_proper _ A), E.
+  - intros [i n] [j m] [h p] x; exists m, p, (Nat.le_refl m).
     eapply psh_eqv_trans.
-    + apply (psh_act_comp DNPreorder A (i1, n1) (i2, n1) (i2, n2)
-        (conj Hd (Nat.le_refl n1)) (conj (d_le_refl i2) Hn) (conj Hd Hn)).
-    + apply psh_eqv_sym, psh_act_id.
-  - intros i [n1 x1] [n2 x2] [k [H1 [H2 Heq]]]; simpl.
-    eapply psh_eqv_trans; [apply psh_eqv_sym, (psh_act_id DPreorder L i (d_le_refl i)) |].
-    eapply psh_eqv_trans; [apply (nt_nat _ _ g (i, n1) (i, k) (conj (d_le_refl i) H1)) |].
-    eapply psh_eqv_trans; [apply (nt_proper _ _ g (i, k)), Heq |].
-    eapply psh_eqv_trans; [apply psh_eqv_sym, (nt_nat _ _ g (i, n2) (i, k) (conj (d_le_refl i) H2)) |].
-    apply (psh_act_id DPreorder L i (d_le_refl i)).
-  - intros i1 i2 Hd [n x]; simpl; apply (nt_nat _ _ g (i1, n) (i2, n) (conj Hd (Nat.le_refl n))).
-  - intros A L f i [n x]; simpl; apply psh_eqv_refl.
-  - intros A L g [i n] x; simpl; apply psh_eqv_refl.
+    + apply (psh_act_comp _ A (i,n) (j,n) (j,m) _ _ (conj h p)).
+    + apply psh_eqv_sym, (psh_act_id _ A).
+Defined.
+
+Lemma colim_stage_eq {A : ModeM} {L : ModeL} (g : NatTrans A (Delta_idx_LM L))
+  (i : D) (u : ColimIdxCarrier A i) k p :
+  psh_eqv L i (nt_map g (i, colim_stage A i u) (colim_val A i u))
+              (nt_map g (i,k) (colim_at u k p)).
+Proof.
+  eapply psh_eqv_trans; [apply psh_eqv_sym, (psh_act_id _ L i (d_le_refl i)) |].
+  exact (nt_nat _ _ g (i, colim_stage A i u) (i,k) (conj (d_le_refl i) p) (colim_val A i u)).
 Qed.
 
-(** [Delta_idx_LM -| Glob_idx_ML] is a 3-line corollary of [Precomp_galois_adj]! *)
+Definition colim_desc {A : ModeM} {L : ModeL} (g : NatTrans A (Delta_idx_LM L)) :
+  NatTrans (Colim_idx_ML A) L.
+Proof.
+  refine (@Build_NatTrans _ (Colim_idx_ML A) L
+    (fun i u => nt_map g (i, colim_stage A i u) (colim_val A i u)) _ _).
+  - intros i u v [k [p [q E]]].
+    eapply psh_eqv_trans; [apply (colim_stage_eq g i u k p) |].
+    eapply psh_eqv_trans; [|apply psh_eqv_sym, (colim_stage_eq g i v k q)].
+    apply (nt_proper _ _ g (i,k)), E.
+  - intros i j h [n x]; exact (nt_nat _ _ g (i,n) (j,n) (conj h (Nat.le_refl n)) x).
+Defined.
+
+Theorem adj_colim_delta_idx : Adjunction Colim_idx_ML Delta_idx_LM.
+Proof.
+  refine (@Build_Adjunction _ _ Colim_idx_ML Delta_idx_LM
+    (fun A L f => nt_comp (Precomp_nt mm_fst_DN f) (colim_unit A))
+    (fun A L => @colim_desc A L)
+    _ _ _ _
+    (fun X A h => colim_desc (nt_comp (colim_unit A) h))
+    (@Precomp_nt _ _ mm_fst_DN) _ _).
+  - intros A L f i [n x]; apply (psh_eqv_refl _ L).
+  - intros A L g [i n] x; apply (psh_eqv_refl _ L).
+  - intros A L f g E [i n] x; apply (E i).
+  - intros A L f g E i [n x]; apply (E (i,n)).
+  - intros X A L h f [i n] x; apply (psh_eqv_refl _ L).
+  - intros A L K h g i [n x]; apply (psh_eqv_refl _ K).
+Defined.
+
 Theorem adj_delta_glob_idx : Adjunction Delta_idx_LM Glob_idx_ML.
 Proof.
-  apply Precomp_galois_adj; constructor; intros i [j n]; unfold dn_le; simpl; split.
-  - intros [Hd _]; exact Hd.
-  - intros Hd; split; [exact Hd | lia].
-Qed.
+  apply Precomp_galois_adj; constructor; intros i [j n]; split.
+  - exact (@proj1 (d_le i j) (0 <= n)).
+  - intro h; exact (conj h (Nat.le_0_l n)).
+Defined.
+
+Definition codisc_lift {A : ModeM} {L : ModeL} (f : NatTrans (Glob_idx_ML A) L) :
+  NatTrans A (Codisc_idx_LM L).
+Proof.
+  refine (@Build_NatTrans _ A (Codisc_idx_LM L)
+    (fun s => match s as t return psh_ty A t -> psh_ty (Codisc_idx_LM L) t with
+              | (i,0) => nt_map f i
+              | (_,S _) => fun _ => tt
+              end) _ _).
+  - intros [i [|n]] x y H; [exact (nt_proper _ _ f i x y H) | exact I].
+  - intros [i n] [j [|m]] [h p] x; [|exact I].
+    destruct n; [|inversion p].
+    eapply psh_eqv_trans; [apply (nt_nat _ _ f i j h) |].
+    apply (nt_proper _ _ f j), (psh_act_proper _ A), psh_eqv_refl.
+Defined.
+
+Definition codisc_lower {A : ModeM} {L : ModeL} (g : NatTrans A (Codisc_idx_LM L)) :
+  NatTrans (Glob_idx_ML A) L :=
+  @Build_NatTrans _ (Glob_idx_ML A) L
+    (fun i => nt_map g (i,0)) (fun i => nt_proper _ _ g (i,0))
+    (fun i j h => nt_nat _ _ g (i,0) (j,0) (conj h (Nat.le_refl 0))).
 
 Theorem adj_glob_codisc_idx : Adjunction Glob_idx_ML Codisc_idx_LM.
 Proof.
-  unshelve refine (@Build_Adjunction DNPreorder DPreorder Glob_idx_ML Codisc_idx_LM
-    (fun A L f =>
-      @Build_NatTrans DNPreorder A (Codisc_idx_LM L)
-        (fun s =>
-          match snd s as n return (psh_ty A (fst s, n) -> psh_ty (Codisc_idx_LM L) (fst s, n)) with
-          | 0 => fun x => nt_map f (fst s) x
-          | S _ => fun _ => tt
-          end) _ _)
-    (fun A L g =>
-      @Build_NatTrans DPreorder (Glob_idx_ML A) L
-        (fun i x => nt_map g (i, 0) x)
-        (fun i x y H => nt_proper _ _ g (i, 0) x y H)
-        (fun i1 i2 Hd x => nt_nat _ _ g (i1, 0) (i2, 0) (conj Hd (Nat.le_refl 0)) x))
-    _ _).
-  - intros [i [|n]] x y Hxy; simpl; [apply (nt_proper _ _ f i); exact Hxy | exact I].
-  - intros [i1 [|n1]] [i2 [|n2]] [Hd Hn] x; simpl; try exact I; try (exfalso; lia).
-    apply (nt_nat _ _ f i1 i2 Hd).
-  - intros A L f i x; simpl; apply psh_eqv_refl.
-  - intros A L g [i [|n]] x; simpl; [apply psh_eqv_refl | exact I].
-Qed.
+  refine (@Build_Adjunction _ _ Glob_idx_ML Codisc_idx_LM
+    (fun A L => @codisc_lift A L) (fun A L => @codisc_lower A L)
+    _ _ _ _ (@Precomp_nt _ _ mm_zero_DN)
+    (fun L K h => codisc_lift (nt_comp h (codisc_lower (nt_id (Codisc_idx_LM L))))) _ _).
+  - intros A L f i x; apply (psh_eqv_refl _ L).
+  - intros A L g [i [|n]] x; [apply (psh_eqv_refl _ L) | exact I].
+  - intros A L f g E [i [|n]] x; [apply (E i) | exact I].
+  - intros A L f g E i x; apply (E (i,0)).
+  - intros X A L h f [i [|n]] x; [apply (psh_eqv_refl _ L) | exact I].
+  - intros A L K h g i x; apply (psh_eqv_refl _ K).
+Defined.
+
+(** Evaluation and currying for the two level limits. *)
+Definition Box_lvl (A : ModeM) : ModeM := Delta_lvl_BM (Glob_lvl_MB A).
+
+Definition counit_box_lvl (A : ModeM) : NatTrans (Box_lvl A) A.
+Proof.
+  refine (@Build_NatTrans _ (Box_lvl A) A
+    (fun s => match s as t return psh_ty (Box_lvl A) t -> psh_ty A t with
+              | (i,n) => fun u => sec u i end) _ _).
+  - intros [i n] u v E; exact (E i).
+  - intros [i n] [j m] [h p] u.
+    eapply psh_eqv_trans.
+    + apply psh_eqv_sym, (psh_act_comp _ A (i,n) (j,n) (j,m)
+        (conj h (Nat.le_refl n)) (conj (d_le_refl j) p)).
+    + apply (psh_act_proper _ A), (sec_coh u i j h).
+Defined.
+
+Definition lvl_curry {B : ModeB} {A : ModeM} (f : NatTrans (Delta_lvl_BM B) A) :
+  NatTrans B (Glob_lvl_MB A).
+Proof.
+  unshelve refine (@Build_NatTrans _ B (Glob_lvl_MB A)
+    (fun n x => @Build_Sections _ (Precomp (mm_slice n) A)
+      (fun i => nt_map f (i,n) x) _) _ _).
+  - intros i j h.
+    eapply (psh_eqv_trans _ A (j,n)).
+    + apply (nt_nat _ _ f (i,n) (j,n) (conj h (Nat.le_refl n))).
+    + apply (nt_proper _ _ f (j,n)), (psh_act_id _ B).
+  - intros n x y E i; exact (nt_proper _ _ f (i,n) x y E).
+  - intros n m p x i; exact (nt_nat _ _ f (i,n) (i,m) (conj (d_le_refl i) p) x).
+Defined.
 
 Theorem adj_delta_glob_lvl : Adjunction Delta_lvl_BM Glob_lvl_MB.
 Proof.
-  unshelve refine (@Build_Adjunction NatPreorder DNPreorder Delta_lvl_BM Glob_lvl_MB
-    (fun B A f =>
-      @Build_NatTrans NatPreorder B (Glob_lvl_MB A)
-        (fun n x => {|
-          lim_sec := fun j => nt_map f (j, n) x;
-          lim_coh := fun j1 j2 Hd =>
-            psh_eqv_trans _ A (j2, n) _ _ _
-              (nt_nat _ _ f (j1, n) (j2, n) (conj Hd (Nat.le_refl n)) x)
-              (nt_proper _ _ f (j2, n) _ _ (psh_act_id NatPreorder B n (Nat.le_refl n) x))
-        |})
-        (fun n x y Hxy j => nt_proper _ _ f (j, n) x y Hxy)
-        (fun n1 n2 Hn x j => nt_nat _ _ f (j, n1) (j, n2) (conj (d_le_refl j) Hn) x))
-    (fun B A g =>
-      @Build_NatTrans DNPreorder (Delta_lvl_BM B) A
-        (fun s x => lim_sec A (snd s) (nt_map g (snd s) x) (fst s))
-        (fun s x y Hxy => nt_proper _ _ g (snd s) x y Hxy (fst s))
-        _)
-    _ _).
-  - intros [i1 n1] [i2 n2] [Hd Hn] x; simpl.
-    eapply psh_eqv_trans.
-    + apply psh_eqv_sym, (psh_act_comp DNPreorder A (i1, n1) (i1, n2) (i2, n2)
-        (conj (d_le_refl i1) Hn) (conj Hd (Nat.le_refl n2)) (conj Hd Hn)).
-    + eapply psh_eqv_trans.
-      * apply psh_act_proper, (nt_nat _ _ g n1 n2 Hn x i1).
-      * apply (lim_coh A n2 (nt_map g n2 (psh_act B n1 n2 Hn x)) i1 i2 Hd).
-  - intros B A f [i n] x; simpl; apply psh_eqv_refl.
-  - intros B A g n x j; simpl; apply psh_eqv_refl.
-Qed.
+  refine (@Build_Adjunction _ _ Delta_lvl_BM Glob_lvl_MB
+    (fun B A => @lvl_curry B A)
+    (fun B A g => nt_comp (counit_box_lvl A) (Precomp_nt mm_snd_DN g))
+    _ _ _ _ (@Precomp_nt _ _ mm_snd_DN)
+    (fun A Y h => lvl_curry (nt_comp h (counit_box_lvl A))) _ _).
+  - intros B A f [i n] x; apply psh_eqv_refl.
+  - intros B A g n x i; apply psh_eqv_refl.
+  - intros B A f g E n x i; exact (E (i,n) x).
+  - intros B A f g E [i n] x; exact (E n x i).
+  - intros X B A h f n x i; apply psh_eqv_refl.
+  - intros B A Y h g [i n] x; apply psh_eqv_refl.
+Defined.
+
+Definition global_eval (L : ModeL) : NatTrans (Delta_GL (Glob_LG L)) L :=
+  @Build_NatTrans _ (Delta_GL (Glob_LG L)) L (fun i s => sec s i)
+    (fun i s t E => E i) (fun i j h s => sec_coh s i j h).
+
+Definition global_curry {X : ModeG} {L : ModeL} (f : NatTrans (Delta_GL X) L) :
+  NatTrans X (Glob_LG L).
+Proof.
+  unshelve refine (@Build_NatTrans _ X (Glob_LG L)
+    (fun u => match u as t return psh_ty X t -> Sections L with
+              | tt => fun x => @Build_Sections _ L (fun i => nt_map f i x) _
+              end) _ _).
+  - intros i j h; eapply psh_eqv_trans; [apply (nt_nat _ _ f i j h) |].
+    apply (nt_proper _ _ f j), (psh_act_id _ X).
+  - intros [] x y E i; exact (nt_proper _ _ f i x y E).
+  - intros [] [] h x i; apply psh_eqv_sym, (nt_proper _ _ f i), (psh_act_id _ X).
+Defined.
 
 Theorem adj_delta_glob_GL : Adjunction Delta_GL Glob_LG.
 Proof.
-  refine (@Build_Adjunction UnitPreorder DPreorder Delta_GL Glob_LG
-    (fun X L f =>
-      @Build_NatTrans UnitPreorder X (Glob_LG L)
-        (fun _ x => {|
-          liml_sec := fun j => nt_map f j x;
-          liml_coh := fun j1 j2 Hd =>
-            psh_eqv_trans _ L j2 _ _ _
-              (nt_nat _ _ f j1 j2 Hd x)
-              (nt_proper _ _ f j2 _ _ (psh_act_id UnitPreorder X tt I x))
-        |})
-        (fun _ x y Hxy j => nt_proper _ _ f j x y Hxy)
-        (fun _ _ _ x j =>
-          psh_eqv_sym _ L j _ _ (nt_proper _ _ f j _ _ (psh_act_id UnitPreorder X tt I x))))
-    (fun X L g =>
-      @Build_NatTrans DPreorder (Delta_GL X) L
-        (fun i x => liml_sec L (nt_map g tt x) i)
-        (fun i x y Hxy => nt_proper _ _ g tt x y Hxy i)
-        (fun i1 i2 Hd x => liml_coh L (nt_map g tt (psh_act X tt tt I x)) i1 i2 Hd))
-    _ _).
-  - intros X L f i x; simpl; apply psh_eqv_refl.
-  - intros X L g [] x j; simpl; apply psh_eqv_refl.
-Qed.
+  refine (@Build_Adjunction _ _ Delta_GL Glob_LG
+    (fun X L => @global_curry X L)
+    (fun X L g => nt_comp (global_eval L) (Precomp_nt mm_unit_L g))
+    _ _ _ _ (@Precomp_nt _ _ mm_unit_L)
+    (fun L K h => global_curry (nt_comp h (global_eval L))) _ _).
+  - intros X L f i x; apply psh_eqv_refl.
+  - intros X L g [] x i; apply psh_eqv_refl.
+  - intros X L f g E [] x i; exact (E i x).
+  - intros X L f g E i x; exact (E tt x i).
+  - intros W X L h f [] x i; apply psh_eqv_refl.
+  - intros X L K h g i x; apply psh_eqv_refl.
+Defined.
 
-(** ** 6. Principal-Mode Modalities on [ModeM] *)
+(** ** Principal-mode modalities *)
 
 Definition Sh_lvl (k : Z) : ModeM -> ModeM := Precomp (mm_sh_lvl k).
 Definition Fresh_lvl (r : nat) : ModeM -> ModeM := Sh_lvl (- Z.of_nat r)%Z.
-Definition Box_lvl (A : ModeM) : ModeM := Delta_lvl_BM (Glob_lvl_MB A).
-
 Definition Next_idx (m : nat) : ModeM -> ModeM := Precomp (mm_next_idx m).
 Definition Fresh_idx (m : nat) : ModeM -> ModeM := Precomp (mm_fresh_idx m).
 Definition Box_idx : ModeM -> ModeM := Precomp mm_box_idx.
@@ -777,9 +774,7 @@ Definition Sharp_idx (A : ModeM) : ModeM := Codisc_idx_LM (Glob_idx_ML A).
 Definition Open_idx1 : ModeM -> ModeM := Precomp mm_open_idx1.
 Definition Box_tot (A : ModeM) : ModeM := Box_lvl (Box_idx A).
 
-(** ** 7. Algebraic & Geometric Laws on [ModeM] via the Master Engine *)
-
-(** Level-axis Z-group laws & invertible adjunction. *)
+(** Level translations act by the additive group of integers. *)
 Theorem sh_lvl_zero_iso : forall A, NatIso (Sh_lvl 0%Z A) A.
 Proof.
   intros A; eapply nat_iso_trans; [| apply Precomp_id_iso].
@@ -795,64 +790,69 @@ Qed.
 
 Theorem adj_sh_lvl : forall k : Z, Adjunction (Sh_lvl k) (Sh_lvl (- k)%Z).
 Proof.
-  intros k; apply Precomp_galois_adj; constructor; intros [i1 n1] [i2 n2]; unfold dn_le; simpl.
-  split; intros [Hd Hn]; split; try exact Hn.
-  - rewrite <- (d_shift_zero i1), <- (Z.add_opp_diag_l k), <- d_shift_add.
-    apply d_le_shift_iff; exact Hd.
-  - rewrite <- (d_shift_zero i2), <- (Z.add_opp_diag_r k), <- d_shift_add.
-    apply d_le_shift_iff in Hd; exact Hd.
-Qed.
+  intro k; apply Precomp_galois_adj; constructor; intros [i n] [j m].
+  change (d_le (d_shift i (-k)%Z) j /\ n <= m <-> d_le i (d_shift j k) /\ n <= m).
+  rewrite <- (d_le_shift_iff (d_shift i (-k)%Z) j k), d_shift_add,
+    Z.add_opp_diag_l, d_shift_zero; reflexivity.
+Defined.
 
-(** Internal adjunction [Next_idx m -| Fresh_idx m] in 3 lines! *)
 Theorem adj_next_fresh_idx : forall m : nat, Adjunction (Next_idx m) (Fresh_idx m).
 Proof.
-  intros m; apply Precomp_galois_adj; constructor; intros [i1 n1] [i2 n2]; unfold dn_le; simpl.
-  split; intros [Hd Hn]; split; [exact Hd | lia | exact Hd | lia].
-Qed.
+  intro m; apply Precomp_galois_adj; constructor; intros [i n] [j p].
+  change (d_le i j /\ monus n m <= p <-> d_le i j /\ n <= p + m).
+  rewrite monus_galois; reflexivity.
+Defined.
 
-(** Bicyclic monoid cancellation laws:
-    - [k <= j -> Next_idx j (Fresh_idx k A) ~= Next_idx (j - k) A]
-    - [j <= k -> Next_idx j (Fresh_idx k A) ~= Fresh_idx (k - j) A]
-    - [Next_idx m (Fresh_idx m A) ~= A] ([Fresh_idx m] is full and faithful!). *)
+(** Bicyclic cancellation. *)
 Theorem bicyclic_cancel_ge : forall j k A,
   k <= j -> NatIso (Next_idx j (Fresh_idx k A)) (Next_idx (j - k) A).
 Proof.
   intros j k A Hkj; eapply nat_iso_trans; [apply nat_iso_sym, Precomp_comp_iso |].
-  apply Precomp_ext_iso; intros [i n]; simpl; f_equal; lia.
+  apply Precomp_ext_iso; intros [i n]; simpl; unfold monus; f_equal; lia.
 Qed.
 
 Theorem bicyclic_cancel_le : forall j k A,
   j <= k -> NatIso (Next_idx j (Fresh_idx k A)) (Fresh_idx (k - j) A).
 Proof.
   intros j k A Hjk; eapply nat_iso_trans; [apply nat_iso_sym, Precomp_comp_iso |].
-  apply Precomp_ext_iso; intros [i n]; simpl; f_equal; lia.
+  apply Precomp_ext_iso; intros [i n]; simpl; unfold monus; f_equal; lia.
 Qed.
 
 Corollary bicyclic_next_fresh_id : forall m A,
   NatIso (Next_idx m (Fresh_idx m A)) A.
 Proof.
   intros m A.
-  eapply nat_iso_trans; [apply bicyclic_cancel_ge; lia |].
-  replace (m - m) with 0 by lia.
-  eapply nat_iso_trans; [| apply Precomp_id_iso].
-  apply Precomp_ext_iso; intros [i n]; simpl; f_equal; lia.
+  refine (Precomp_ext_iso (mm_comp (mm_fresh_idx m) (mm_next_idx m))
+    (mm_id DNPreorder) _ A).
+  intros [i n]; simpl; rewrite monus_add_cancel; reflexivity.
 Qed.
 
-(** Explicit witness of non-commutativity in the reverse order:
-    [(Fresh_idx 1 (Next_idx 1 A))(i, 0) = A(i, 1)], NOT [A(i, 0)]! *)
 Lemma fresh_next_at_zero : forall (A : ModeM) (i : D),
   psh_ty (Fresh_idx 1 (Next_idx 1 A)) (i, 0) = psh_ty A (i, 1).
 Proof.
   reflexivity.
 Qed.
 
-(** Finite-depth stabilization: for all [n <= m],
-    [(Fresh_idx m A)(i, n)] coincides with [(Box_idx A)(i, n)] = [A(i, 0)]. *)
+(** The subterminal presheaf supported at positive depth separates the
+    reverse composite from the identity at every level. *)
+Definition PositiveDepth : ModeM.
+Proof.
+  refine (@Build_Psh DNPreorder (fun s => 0 < snd s) (fun _ _ _ => True)
+    _ _ _ (fun s t h x => Nat.lt_le_trans _ _ _ x (proj2 h)) _ _ _);
+    intros; exact I.
+Defined.
+
+Theorem fresh_next_not_iso :
+  ~ inhabited (NatIso (Fresh_idx 1 (Next_idx 1 PositiveDepth)) PositiveDepth).
+Proof.
+  intros [e].
+  exact (Nat.lt_irrefl 0 (nt_map (iso_to _ _ e) (mkD 0%Z,0) (Nat.lt_0_succ 0))).
+Qed.
+
 Theorem finite_depth_stabilization : forall (m : nat) (A : ModeM) (i : D) (n : nat),
   n <= m -> psh_ty (Fresh_idx m A) (i, n) = psh_ty (Box_idx A) (i, n).
 Proof.
-  intros m A i n Hle; unfold Fresh_idx, Box_idx, Precomp; simpl.
-  replace (n - m) with 0 by lia; reflexivity.
+  intros m A i n H; simpl; rewrite (monus_zero_iff n m H); reflexivity.
 Qed.
 
 (** Cohesive idempotence, absorption, and [Next]-[Sharp] annihilation laws. *)
@@ -865,7 +865,7 @@ Qed.
 Theorem open_idx1_idemp : forall A, NatIso (Open_idx1 (Open_idx1 A)) (Open_idx1 A).
 Proof.
   intros A; eapply nat_iso_trans; [apply nat_iso_sym, Precomp_comp_iso |].
-  apply Precomp_ext_iso; intros [i n]; simpl; f_equal; lia.
+  apply Precomp_ext_iso; intros [i [|n]]; reflexivity.
 Qed.
 
 Theorem box_sharp_idx_absorb : forall A, NatIso (Box_idx (Sharp_idx A)) (Box_idx A).
@@ -882,106 +882,71 @@ Theorem next_sharp_annihilate : forall j A,
   NatIso (Next_idx (S j) (Sharp_idx A)) (PshTerminal DNPreorder).
 Proof.
   intros j A.
-  assert (Hfrom : forall s : D * nat, unit -> psh_ty (Next_idx (S j) (Sharp_idx A)) s).
-  { intros [i n] _; unfold Next_idx, Sharp_idx, Precomp, Codisc_idx_LM; simpl.
-    replace (n + S j) with (S (n + j)) by lia; exact tt. }
-  refine {|
-    iso_to := @Build_NatTrans DNPreorder (Next_idx (S j) (Sharp_idx A)) (PshTerminal DNPreorder)
-                (fun _ _ => tt) (fun _ _ _ _ => I) (fun _ _ _ _ => I);
-    iso_from := @Build_NatTrans DNPreorder (PshTerminal DNPreorder) (Next_idx (S j) (Sharp_idx A))
-                  Hfrom _ _
-  |}.
-  - intros [i n] _ _ _; unfold Next_idx, Sharp_idx, Precomp, Codisc_idx_LM; simpl.
-    destruct (n + S j) eqn:E; [lia | exact I].
-  - intros [i1 n1] [i2 n2] [Hd Hn] _; unfold Next_idx, Sharp_idx, Precomp, Codisc_idx_LM; simpl.
-    destruct (n2 + S j) eqn:E; [lia | exact I].
-  - intros [i n] []; exact I.
-  - intros [i n] x; unfold Next_idx, Sharp_idx, Precomp, Codisc_idx_LM in *; simpl in *.
-    destruct (n + S j) eqn:E; [lia | exact I].
+  pose (positive := @Build_MonotoneMap NatPreorder NatPreorder
+    (fun n => S (n + j)) (fun n p h => proj1 (Nat.succ_le_mono _ _)
+      (proj1 (Nat.add_le_mono_r n p j) h))).
+  eapply nat_iso_trans.
+  - refine (Precomp_ext_iso (mm_next_idx (S j)) (lift_idx positive) _ (Sharp_idx A)).
+    intros [i n]; simpl; rewrite Nat.add_succ_r; reflexivity.
+  - refine {|
+      iso_to := @Build_NatTrans _ (Precomp (lift_idx positive) (Sharp_idx A))
+        (PshTerminal DNPreorder) (fun _ _ => tt) (fun _ _ _ _ => I) (fun _ _ _ _ => I);
+      iso_from := @Build_NatTrans _ (PshTerminal DNPreorder)
+        (Precomp (lift_idx positive) (Sharp_idx A)) (fun _ _ => tt)
+        (fun _ _ _ _ => I) (fun _ _ _ _ => I)
+    |}; intros s x; exact I.
 Qed.
 
 (** Canonical 2-Cell Filtration on [ModeM]:
     [Box_tot A => Box_idx A => Fresh_idx (S m) A => Fresh_idx m A => A => Next_idx m A => Next_idx (S m) A]
     and [A => Sharp_idx A], [A => Open_idx1 A]. *)
 
-Definition counit_box_lvl (A : ModeM) : NatTrans (Box_lvl A) A.
-Proof.
-  refine (@Build_NatTrans DNPreorder (Box_lvl A) A
-    (fun s sec => lim_sec A (snd s) sec (fst s)) _ _).
-  - intros [i n] s1 s2 Hs; exact (Hs i).
-  - intros [i1 n1] [i2 n2] [Hd Hn] sec; simpl.
-    eapply psh_eqv_trans.
-    + apply psh_eqv_sym, (psh_act_comp DNPreorder A (i1, n1) (i1, n2) (i2, n2)
-        (conj (d_le_refl i1) Hn) (conj Hd (Nat.le_refl n2)) (conj Hd Hn)).
-    + apply (lim_coh A n2 _ i1 i2 Hd).
-Defined.
-
 Definition counit_box_tot_to_box_idx (A : ModeM) : NatTrans (Box_tot A) (Box_idx A) :=
   counit_box_lvl (Box_idx A).
 
+Definition idx_le_nt (f g : NatMap) (h : forall n, mm_fn f n <= mm_fn g n) (A : ModeM) :
+  NatTrans (Precomp (lift_idx f) A) (Precomp (lift_idx g) A) :=
+  Precomp_le_nt (lift_idx f) (lift_idx g)
+    (fun s => conj (d_le_refl (fst s)) (h (snd s))) A.
+
 Definition nt_box_to_fresh (m : nat) (A : ModeM) : NatTrans (Box_idx A) (Fresh_idx m A).
 Proof.
-  apply Precomp_le_nt; intros [i n]; split; [apply d_le_refl | lia].
+  apply Precomp_le_nt; intros [i n]; exact (conj (d_le_refl i) (Nat.le_0_l _)).
 Defined.
 
-Definition nt_fresh_step (m : nat) (A : ModeM) : NatTrans (Fresh_idx (S m) A) (Fresh_idx m A).
-Proof.
-  apply Precomp_le_nt; intros [i n]; split; [apply d_le_refl | lia].
-Defined.
+Definition nt_fresh_step (m : nat) (A : ModeM) : NatTrans (Fresh_idx (S m) A) (Fresh_idx m A) :=
+  idx_le_nt (monus_idx (S m)) (monus_idx m) (fun n => Nat.sub_le_mono_l _ _ n (Nat.le_succ_diag_r m)) A.
 
 Definition counit_fresh_idx (m : nat) (A : ModeM) : NatTrans (Fresh_idx m A) A.
 Proof.
-  eapply nt_comp; [apply (iso_to _ _ (Precomp_id_iso A)) |].
-  apply Precomp_le_nt; intros [i n]; split; [apply d_le_refl | lia].
+  refine (Precomp_le_nt (mm_fresh_idx m) (mm_id DNPreorder) _ A).
+  intros [i n]; exact (conj (d_le_refl i) (Nat.le_sub_l n m)).
 Defined.
 
 Definition unit_next_idx (m : nat) (A : ModeM) : NatTrans A (Next_idx m A).
 Proof.
-  eapply nt_comp; [| apply (iso_from _ _ (Precomp_id_iso A))].
-  apply Precomp_le_nt; intros [i n]; split; [apply d_le_refl | lia].
+  refine (Precomp_le_nt (mm_id DNPreorder) (mm_next_idx m) _ A).
+  intros [i n]; exact (conj (d_le_refl i) (Nat.le_add_r n m)).
 Defined.
 
-Definition nt_next_step (m : nat) (A : ModeM) : NatTrans (Next_idx m A) (Next_idx (S m) A).
-Proof.
-  apply Precomp_le_nt; intros [i n]; split; [apply d_le_refl | lia].
-Defined.
+Definition nt_next_step (m : nat) (A : ModeM) : NatTrans (Next_idx m A) (Next_idx (S m) A) :=
+  idx_le_nt (add_idx m) (add_idx (S m))
+    (fun n => proj1 (Nat.add_le_mono_l _ _ n) (Nat.le_succ_diag_r m)) A.
 
 Definition unit_open_idx1 (A : ModeM) : NatTrans A (Open_idx1 A).
 Proof.
-  eapply nt_comp; [| apply (iso_from _ _ (Precomp_id_iso A))].
-  apply Precomp_le_nt; intros [i n]; split; [apply d_le_refl | lia].
+  refine (Precomp_le_nt (mm_id DNPreorder) mm_open_idx1 _ A).
+  intros [i n]; exact (conj (d_le_refl i) (Nat.le_max_r 1 n)).
 Defined.
 
-Definition unit_sharp_idx (A : ModeM) : NatTrans A (Sharp_idx A).
-Proof.
-  refine {|
-    nt_map := fun s =>
-      match snd s as n return (psh_ty A (fst s, n) -> psh_ty (Sharp_idx A) (fst s, n)) with
-      | 0 => fun x => x
-      | S _ => fun _ => tt
-      end
-  |}.
-  - intros [i [|n]] x y Hxy; simpl; [exact Hxy | exact I].
-  - intros [i1 [|n1]] [i2 [|n2]] [Hd Hn] x; simpl; try exact I; try (exfalso; lia).
-    apply psh_eqv_refl.
-Defined.
+Definition unit_sharp_idx (A : ModeM) : NatTrans A (Sharp_idx A) :=
+  codisc_lift (nt_id (Glob_idx_ML A)).
 
 Definition sharp_idx_nt {A B : ModeM} (f : NatTrans A B) :
-  NatTrans (Sharp_idx A) (Sharp_idx B).
-Proof.
-  refine {|
-    nt_map := fun s =>
-      match snd s as n return (psh_ty (Sharp_idx A) (fst s, n) -> psh_ty (Sharp_idx B) (fst s, n)) with
-      | 0 => fun x => nt_map f (fst s, 0) x
-      | S _ => fun _ => tt
-      end
-  |}.
-  - intros [i [|n]] x y Hxy; simpl; [apply (nt_proper _ _ f (i, 0)); exact Hxy | exact I].
-  - intros [i1 [|n1]] [i2 [|n2]] [Hd Hn] x; simpl; try exact I; try (exfalso; lia).
-    apply (nt_nat _ _ f (i1, 0) (i2, 0) (conj Hd (Nat.le_refl 0))).
-Defined.
+  NatTrans (Sharp_idx A) (Sharp_idx B) :=
+  codisc_lift (nt_comp (Precomp_nt mm_zero_DN f) (codisc_lower (nt_id (Sharp_idx A)))).
 
-(** ** 8. Full Orthogonal 2-Axis Commutativity: [mu_lvl o nu_idx ~= nu_idx o mu_lvl] *)
+(** ** Commutation between the two axes *)
 
 Theorem comm_sh_next : forall k m A,
   NatIso (Sh_lvl k (Next_idx m A)) (Next_idx m (Sh_lvl k A)).
@@ -1007,124 +972,119 @@ Proof.
   intros k A; apply Precomp_comm_iso; intros [i n]; reflexivity.
 Qed.
 
-(** Translation invariance of the [lc]-boundary closed modality [Sharp_idx]! *)
 Theorem comm_sh_sharp_idx : forall k A,
   NatIso (Sh_lvl k (Sharp_idx A)) (Sharp_idx (Sh_lvl k A)).
 Proof.
   intros k A.
-  refine {|
-    iso_to := @Build_NatTrans DNPreorder (Sh_lvl k (Sharp_idx A)) (Sharp_idx (Sh_lvl k A))
-      (fun s =>
-        match snd s as n return
-          (psh_ty (Sh_lvl k (Sharp_idx A)) (fst s, n) ->
-           psh_ty (Sharp_idx (Sh_lvl k A)) (fst s, n))
-        with 0 => fun x => x | S _ => fun _ => tt end) _ _;
-    iso_from := @Build_NatTrans DNPreorder (Sharp_idx (Sh_lvl k A)) (Sh_lvl k (Sharp_idx A))
-      (fun s =>
-        match snd s as n return
-          (psh_ty (Sharp_idx (Sh_lvl k A)) (fst s, n) ->
-           psh_ty (Sh_lvl k (Sharp_idx A)) (fst s, n))
-        with 0 => fun x => x | S _ => fun _ => tt end) _ _
-  |}.
-  - intros [i [|n]] x y Hxy; simpl; [exact Hxy | exact I].
-  - intros [i1 [|n1]] [i2 [|n2]] [Hd Hn] x; simpl; try exact I; try (exfalso; lia); apply psh_eqv_refl.
-  - intros [i [|n]] x y Hxy; simpl; [exact Hxy | exact I].
-  - intros [i1 [|n1]] [i2 [|n2]] [Hd Hn] x; simpl; try exact I; try (exfalso; lia); apply psh_eqv_refl.
-  - intros [i [|n]] x; simpl; [apply psh_eqv_refl | exact I].
-  - intros [i [|n]] x; simpl; [apply psh_eqv_refl | exact I].
+  refine (nat_iso_of_inverse
+    (@codisc_lift (Sh_lvl k (Sharp_idx A)) (Glob_idx_ML (Sh_lvl k A))
+      (nt_id (Glob_idx_ML (Sh_lvl k A))))
+    (fun s => match s as t return psh_ty (Sharp_idx (Sh_lvl k A)) t ->
+                                   psh_ty (Sh_lvl k (Sharp_idx A)) t with
+              | (_,0) => fun x => x
+              | (_,S _) => fun _ => tt
+              end) _ _ _).
+  - intros [i [|n]] x y E; [exact E | exact I].
+  - intros [i [|n]] x; [apply (psh_eqv_refl _ A) | exact I].
+  - intros [i [|n]] x; [apply (psh_eqv_refl _ A) | exact I].
 Qed.
 
-(** Master Lemma for [Box_lvl] commuting with ANY index-only endomap [g : nat -> nat]! *)
-Lemma comm_box_lvl_idx_map : forall (g : MonotoneMap NatPreorder NatPreorder) (A : ModeM),
-  let mg : MonotoneMap DNPreorder DNPreorder :=
-    {| mm_fn := fun s => (fst s, mm_fn g (snd s));
-       mm_mono := fun s1 s2 H => conj (proj1 H) (mm_mono g _ _ (proj2 H)) |}
-  in
-  NatIso (Box_lvl (Precomp mg A)) (Precomp mg (Box_lvl A)).
+(** Index reindexing leaves the level sections unchanged. The reflexive
+    index arrows on the two sides may have different order witnesses. *)
+Lemma comm_box_lvl_idx_map (g : NatMap) (A : ModeM) :
+  NatIso (Box_lvl (Precomp (lift_idx g) A)) (Precomp (lift_idx g) (Box_lvl A)).
 Proof.
-  intros g A mg.
-  refine {|
-    iso_to := @Build_NatTrans DNPreorder (Box_lvl (Precomp mg A)) (Precomp mg (Box_lvl A))
-      (fun s sec => {|
-        lim_sec := fun j => lim_sec (Precomp mg A) (snd s) sec j;
-        lim_coh := fun j1 j2 Hd => lim_coh (Precomp mg A) (snd s) sec j1 j2 Hd
-      |})
-      (fun s s1 s2 Hs j => Hs j)
-      (fun s1 s2 H sec j => psh_eqv_refl DNPreorder A _ _);
-    iso_from := @Build_NatTrans DNPreorder (Precomp mg (Box_lvl A)) (Box_lvl (Precomp mg A))
-      (fun s sec => {|
-        lim_sec := fun j => lim_sec A (mm_fn g (snd s)) sec j;
-        lim_coh := fun j1 j2 Hd => lim_coh A (mm_fn g (snd s)) sec j1 j2 Hd
-      |})
-      (fun s s1 s2 Hs j => Hs j)
-      (fun s1 s2 H sec j => psh_eqv_refl DNPreorder A _ _)
-  |}; intros [i n] sec j; simpl; apply psh_eqv_refl.
+  pose (B := Precomp (lift_idx g) A).
+  unshelve refine (@Build_NatIso _ (Box_lvl B) (Precomp (lift_idx g) (Box_lvl A))
+    (@Build_NatTrans _ (Box_lvl B) (Precomp (lift_idx g) (Box_lvl A))
+      (fun s u => @Build_Sections _ (Precomp (mm_slice (mm_fn g (snd s))) A) (sec u) _)
+      (fun s u v E => E) _)
+    (@Build_NatTrans _ (Precomp (lift_idx g) (Box_lvl A)) (Box_lvl B)
+      (fun s u => @Build_Sections _ (Precomp (mm_slice (snd s)) B) (sec u) _)
+      (fun s u v E => E) _) _ _).
+  - intros i j h; eapply (psh_eqv_trans _ A); [|exact (sec_coh u i j h)].
+    apply (psh_act_proper _ A), psh_eqv_refl.
+  - intros s t h u i; apply (psh_act_proper _ A), psh_eqv_refl.
+  - intros i j h; eapply (psh_eqv_trans _ A); [|exact (sec_coh u i j h)].
+    apply (psh_act_proper _ A), psh_eqv_refl.
+  - intros s t h u i; apply (psh_act_proper _ A), psh_eqv_refl.
+  - intros s u i; apply (psh_eqv_refl _ A).
+  - intros s u i; apply (psh_eqv_refl _ A).
 Defined.
 
 Theorem comm_box_lvl_next_idx : forall m A,
   NatIso (Box_lvl (Next_idx m A)) (Next_idx m (Box_lvl A)).
-Proof.
-  intros m A.
-  exact (comm_box_lvl_idx_map
-    {| mm_fn := fun n => n + m; mm_mono := fun n1 n2 H => Nat.add_le_mono_r n1 n2 m H |} A).
-Qed.
+Proof. intros m A; exact (comm_box_lvl_idx_map (add_idx m) A). Qed.
 
 Theorem comm_box_lvl_fresh_idx : forall m A,
   NatIso (Box_lvl (Fresh_idx m A)) (Fresh_idx m (Box_lvl A)).
-Proof.
-  intros m A.
-  exact (comm_box_lvl_idx_map
-    {| mm_fn := fun n => n - m; mm_mono := fun n1 n2 H => Nat.sub_le_mono_r n1 n2 m H |} A).
-Qed.
+Proof. intros m A; exact (comm_box_lvl_idx_map (monus_idx m) A). Qed.
 
 Theorem comm_box_lvl_box_idx : forall A,
   NatIso (Box_lvl (Box_idx A)) (Box_idx (Box_lvl A)).
-Proof.
-  intros A.
-  exact (comm_box_lvl_idx_map
-    {| mm_fn := fun _ => 0; mm_mono := fun _ _ _ => Nat.le_refl 0 |} A).
-Qed.
+Proof. exact (comm_box_lvl_idx_map zero_idx). Qed.
+
+Theorem comm_box_lvl_open_idx1 : forall A,
+  NatIso (Box_lvl (Open_idx1 A)) (Open_idx1 (Box_lvl A)).
+Proof. exact (comm_box_lvl_idx_map open_idx). Qed.
 
 Theorem comm_box_lvl_sharp_idx : forall A,
   NatIso (Box_lvl (Sharp_idx A)) (Sharp_idx (Box_lvl A)).
 Proof.
-  intros A.
-  refine {|
-    iso_to := @Build_NatTrans DNPreorder (Box_lvl (Sharp_idx A)) (Sharp_idx (Box_lvl A))
-      (fun s =>
-        match snd s as n return
-          (psh_ty (Box_lvl (Sharp_idx A)) (fst s, n) ->
-           psh_ty (Sharp_idx (Box_lvl A)) (fst s, n))
-        with
-        | 0 => fun sec => {| lim_sec := fun j => lim_sec (Sharp_idx A) 0 sec j;
-                             lim_coh := fun j1 j2 Hd => lim_coh (Sharp_idx A) 0 sec j1 j2 Hd |}
-        | S _ => fun _ => tt
-        end) _ _;
-    iso_from := @Build_NatTrans DNPreorder (Sharp_idx (Box_lvl A)) (Box_lvl (Sharp_idx A))
-      (fun s =>
-        match snd s as n return
-          (psh_ty (Sharp_idx (Box_lvl A)) (fst s, n) ->
-           psh_ty (Box_lvl (Sharp_idx A)) (fst s, n))
-        with
-        | 0 => fun sec => {| lim_sec := fun j => lim_sec A 0 sec j;
-                             lim_coh := fun j1 j2 Hd => lim_coh A 0 sec j1 j2 Hd |}
-        | S n => fun _ => {| lim_sec := fun _ => tt; lim_coh := fun _ _ _ => I |}
-        end) _ _
-  |}.
-  - intros [i [|n]] s1 s2 Hs; simpl; [exact Hs | exact I].
-  - intros [i1 [|n1]] [i2 [|n2]] [Hd Hn] sec; simpl; try exact I; try (exfalso; lia).
-    intros j; apply psh_eqv_refl.
-  - intros [i [|n]] s1 s2 Hs j; simpl; [exact (Hs j) | exact I].
-  - intros [i1 [|n1]] [i2 [|n2]] [Hd Hn] sec j; simpl; try exact I; try (exfalso; lia).
-    apply psh_eqv_refl.
-  - intros [i [|n]] sec; simpl; [intros j; apply psh_eqv_refl | exact I].
-  - intros [i [|n]] sec j; simpl; [apply psh_eqv_refl | exact I].
+  intro A.
+  refine (nat_iso_of_inverse
+    (@codisc_lift (Box_lvl (Sharp_idx A)) (Glob_idx_ML (Box_lvl A))
+      (@Build_NatTrans _ (Glob_idx_ML (Box_lvl (Sharp_idx A))) (Glob_idx_ML (Box_lvl A))
+        (fun _ x => x) (fun _ _ _ E => E)
+        (fun _ _ _ _ j => psh_eqv_refl _ A (j,0) _)))
+    (fun s => match s as t return psh_ty (Sharp_idx (Box_lvl A)) t ->
+                                   psh_ty (Box_lvl (Sharp_idx A)) t with
+              | (_,0) => fun x => x
+              | (_,S n) => fun _ => @Build_Sections _
+                  (Precomp (mm_slice (S n)) (Sharp_idx A)) (fun _ => tt) (fun _ _ _ => I)
+              end) _ _ _).
+  - intros [i [|n]] x y E j; [exact (E j) | exact I].
+  - intros [i [|n]] x; [intro j; apply (psh_eqv_refl _ A) | exact I].
+  - intros [i [|n]] x j; [apply (psh_eqv_refl _ A) | exact I].
 Qed.
 
-(** ** 9. Artin Gluing Open/Closed Fracture Square on [ModeM]
-    Every [A : ModeM] is canonically the pullback of its [lc]-boundary closed
-    component [Sharp_idx A] (at [n = 0]) and its binder-interior open component
-    [Open_idx1 A] (at [n >= 1]) over the gluing corner [Sharp_idx (Open_idx1 A)]. *)
+(** In a level-constant diagram, two components of a section agree at
+    their common upper bound. No origin in the torsor is needed. *)
+Lemma constant_section {B : ModeB} {n : nat}
+  (u : psh_ty (Glob_lvl_MB (Delta_lvl_BM B)) n) (i j : D) :
+  psh_eqv B n (sec u i) (sec u j).
+Proof.
+  eapply psh_eqv_trans; [apply psh_eqv_sym, (psh_act_id _ B n (Nat.le_refl n)) |].
+  eapply psh_eqv_trans; [exact (sec_coh u i _ (d_max_le_l i j)) |].
+  eapply psh_eqv_trans; [apply psh_eqv_sym; exact (sec_coh u j _ (d_max_le_r i j)) |].
+  apply psh_act_id.
+Qed.
+
+Lemma box_lvl_delta_iso (B : ModeB) : NatIso (Box_lvl (Delta_lvl_BM B)) (Delta_lvl_BM B).
+Proof.
+  refine {|
+    iso_to := counit_box_lvl (Delta_lvl_BM B);
+    iso_from := Precomp_nt mm_snd_DN (lvl_curry (nt_id (Delta_lvl_BM B)))
+  |}.
+  - intros [i n] x; apply (psh_eqv_refl _ B).
+  - intros [i n] u j; exact (constant_section u i j).
+Qed.
+
+Theorem box_lvl_idemp : forall A, NatIso (Box_lvl (Box_lvl A)) (Box_lvl A).
+Proof. intro A; exact (box_lvl_delta_iso (Glob_lvl_MB A)). Qed.
+
+Theorem box_tot_idemp : forall A, NatIso (Box_tot (Box_tot A)) (Box_tot A).
+Proof.
+  intro A.
+  eapply nat_iso_trans.
+  - exact (box_lvl_delta_iso (Precomp zero_idx (Glob_lvl_MB (Box_idx A)))).
+  - exact (nat_iso_sym (comm_box_lvl_box_idx (Box_idx A))).
+Qed.
+
+(** ** Artin gluing
+
+    Glue the closed boundary at depth zero to the open interior at
+    positive depths over [Sharp_idx (Open_idx1 A)]. *)
 
 Definition fracture_left (A : ModeM) :
   NatTrans (Sharp_idx A) (Sharp_idx (Open_idx1 A)) :=
@@ -1137,54 +1097,29 @@ Definition fracture_right (A : ModeM) :
 Definition FracturePullback (A : ModeM) : ModeM :=
   PshPullback (fracture_left A) (fracture_right A).
 
+Definition fracture_pair (A : ModeM) : NatTrans A (FracturePullback A).
+Proof.
+  refine (pullback_pair (fracture_left A) (fracture_right A)
+    (unit_sharp_idx A) (unit_open_idx1 A) _).
+  intros [i [|n]] x; [apply (psh_eqv_refl _ A) | exact I].
+Defined.
+
+(** At zero the gluing equation supplies the open component. At every
+    positive depth the closed component is terminal and max(1,n) = n. *)
 Theorem artin_gluing_fracture_iso : forall A : ModeM,
   NatIso A (FracturePullback A).
 Proof.
-  intros A.
-  assert (H01 : forall i, po_le DNPreorder (i, 0) (i, 1))
-    by (intros i; split; [apply d_le_refl | lia]).
-  assert (Hto_coh : forall s (x : psh_ty A s),
-    psh_eqv (Sharp_idx (Open_idx1 A)) s
-      (nt_map (fracture_left A) s (nt_map (unit_sharp_idx A) s x))
-      (nt_map (fracture_right A) s (nt_map (unit_open_idx1 A) s x))).
-  { intros [i [|n]] x; simpl; [apply psh_eqv_refl | exact I]. }
-  refine {|
-    iso_to := @Build_NatTrans DNPreorder A (FracturePullback A)
-      (fun s x => {|
-        pb_fst := nt_map (unit_sharp_idx A) s x;
-        pb_snd := nt_map (unit_open_idx1 A) s x;
-        pb_coh := Hto_coh s x
-      |}) _ _;
-    iso_from := @Build_NatTrans DNPreorder (FracturePullback A) A
-      (fun s u =>
-        match snd s as n return
-          (PullbackCarrier (fracture_left A) (fracture_right A) (fst s, n) ->
-           psh_ty A (fst s, n))
-        with
-        | 0 => fun u0 => pb_fst _ _ (fst s, 0) u0
-        | S n => fun uS => pb_snd _ _ (fst s, S n) uS
-        end u) _ _
-  |}.
-  - intros [i [|n]] x y Hxy; simpl; split;
-      [apply (nt_proper _ _ (unit_sharp_idx A) (i, 0)); exact Hxy
-      | apply (nt_proper _ _ (unit_open_idx1 A) (i, 0)); exact Hxy
-      | exact I
-      | apply (nt_proper _ _ (unit_open_idx1 A) (i, S n)); exact Hxy].
-  - intros s1 s2 H x; simpl; split; [apply nt_nat | apply nt_nat].
-  - intros [i [|n]] u v [H1 H2]; simpl in *; [exact H1 | exact H2].
-  - intros [i1 [|n1]] [i2 [|n2]] [Hd Hn] u; simpl in *; try (exfalso; lia).
-    + apply psh_act_proper, psh_eqv_refl.
-    + pose proof (pb_coh _ _ (i1, 0) u) as Hcoh; simpl in Hcoh.
-      assert (H1S : 1 <= S n2) by lia.
-      eapply psh_eqv_trans.
-      * apply psh_eqv_sym, (psh_act_comp DNPreorder A (i1, 0) (i1, 1) (i2, S n2)
-          (H01 i1) (conj Hd H1S) (conj Hd Hn)).
-      * apply psh_act_proper; exact Hcoh.
-    + apply psh_act_proper, psh_eqv_refl.
-  - intros [i [|n]] u; simpl.
-    + split; [apply psh_eqv_refl | exact (pb_coh _ _ (i, 0) u)].
-    + split; [exact I | apply (psh_act_id DNPreorder A (i, S n))].
-  - intros [i [|n]] x; simpl.
-    + apply psh_eqv_refl.
-    + apply (psh_act_id DNPreorder A (i, S n)).
+  intro A.
+  refine (nat_iso_of_inverse (fracture_pair A)
+    (fun s => match s as t return psh_ty (FracturePullback A) t -> psh_ty A t with
+              | (i,0) => pb_fst (fracture_left A) (fracture_right A) (i,0)
+              | (i,S n) => pb_snd (fracture_left A) (fracture_right A) (i,S n)
+              end) _ _ _).
+  - intros [i [|n]] u v [E F]; [exact E | exact F].
+  - intros [i [|n]] u; split.
+    + apply (psh_eqv_refl _ A).
+    + exact (pb_coh (fracture_left A) (fracture_right A) (i,0) u).
+    + exact I.
+    + apply (psh_act_id _ A (i,S n)).
+  - intros [i [|n]] x; [apply (psh_eqv_refl _ A) | apply (psh_act_id _ A (i,S n))].
 Qed.
