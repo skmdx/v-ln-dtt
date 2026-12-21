@@ -1,0 +1,7 @@
+-Q theories VLN
+theories/Torsor.v
+theories/Syntax.v
+theories/Reduction.v
+theories/Typing.v
+theories/Modalities.v
+theories/Metatheory.v
