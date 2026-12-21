@@ -417,7 +417,7 @@ Definition mm_sh_lvl (k : Z) :=
 
 Definition NatMap := MonotoneMap NatPreorder NatPreorder.
 
-Definition lift_idx (g : NatMap) :=
+Definition mm_lift_idx (g : NatMap) :=
   @Build_MonotoneMap DNPreorder DNPreorder (fun s => (fst s, mm_fn g (snd s)))
     (fun s t H => conj (mm_mono mm_fst_DN s t H)
       (mm_mono g _ _ (mm_mono mm_snd_DN s t H))).
@@ -437,10 +437,10 @@ Definition open_idx :=
   @Build_MonotoneMap NatPreorder NatPreorder (Nat.max 1)
     (fun n p => Nat.max_le_compat_l n p 1).
 
-Definition mm_next_idx m := lift_idx (add_idx m).
-Definition mm_fresh_idx m := lift_idx (monus_idx m).
+Definition mm_next_idx m := mm_lift_idx (add_idx m).
+Definition mm_fresh_idx m := mm_lift_idx (monus_idx m).
 Definition mm_box_idx := mm_comp mm_zero_DN mm_fst_DN.
-Definition mm_open_idx1 := lift_idx open_idx.
+Definition mm_open_idx1 := mm_lift_idx open_idx.
 
 (** ** The index adjunctions and the two level limits *)
 
@@ -886,13 +886,13 @@ Proof.
     (fun n => S (n + j)) (fun n p h => proj1 (Nat.succ_le_mono _ _)
       (proj1 (Nat.add_le_mono_r n p j) h))).
   eapply nat_iso_trans.
-  - refine (Precomp_ext_iso (mm_next_idx (S j)) (lift_idx positive) _ (Sharp_idx A)).
+  - refine (Precomp_ext_iso (mm_next_idx (S j)) (mm_lift_idx positive) _ (Sharp_idx A)).
     intros [i n]; simpl; rewrite Nat.add_succ_r; reflexivity.
   - refine {|
-      iso_to := @Build_NatTrans _ (Precomp (lift_idx positive) (Sharp_idx A))
+      iso_to := @Build_NatTrans _ (Precomp (mm_lift_idx positive) (Sharp_idx A))
         (PshTerminal DNPreorder) (fun _ _ => tt) (fun _ _ _ _ => I) (fun _ _ _ _ => I);
       iso_from := @Build_NatTrans _ (PshTerminal DNPreorder)
-        (Precomp (lift_idx positive) (Sharp_idx A)) (fun _ _ => tt)
+        (Precomp (mm_lift_idx positive) (Sharp_idx A)) (fun _ _ => tt)
         (fun _ _ _ _ => I) (fun _ _ _ _ => I)
     |}; intros s x; exact I.
 Qed.
@@ -905,8 +905,8 @@ Definition counit_box_tot_to_box_idx (A : ModeM) : NatTrans (Box_tot A) (Box_idx
   counit_box_lvl (Box_idx A).
 
 Definition idx_le_nt (f g : NatMap) (h : forall n, mm_fn f n <= mm_fn g n) (A : ModeM) :
-  NatTrans (Precomp (lift_idx f) A) (Precomp (lift_idx g) A) :=
-  Precomp_le_nt (lift_idx f) (lift_idx g)
+  NatTrans (Precomp (mm_lift_idx f) A) (Precomp (mm_lift_idx g) A) :=
+  Precomp_le_nt (mm_lift_idx f) (mm_lift_idx g)
     (fun s => conj (d_le_refl (fst s)) (h (snd s))) A.
 
 Definition nt_box_to_fresh (m : nat) (A : ModeM) : NatTrans (Box_idx A) (Fresh_idx m A).
@@ -992,14 +992,14 @@ Qed.
 (** Index reindexing leaves the level sections unchanged. The reflexive
     index arrows on the two sides may have different order witnesses. *)
 Lemma comm_box_lvl_idx_map (g : NatMap) (A : ModeM) :
-  NatIso (Box_lvl (Precomp (lift_idx g) A)) (Precomp (lift_idx g) (Box_lvl A)).
+  NatIso (Box_lvl (Precomp (mm_lift_idx g) A)) (Precomp (mm_lift_idx g) (Box_lvl A)).
 Proof.
-  pose (B := Precomp (lift_idx g) A).
-  unshelve refine (@Build_NatIso _ (Box_lvl B) (Precomp (lift_idx g) (Box_lvl A))
-    (@Build_NatTrans _ (Box_lvl B) (Precomp (lift_idx g) (Box_lvl A))
+  pose (B := Precomp (mm_lift_idx g) A).
+  unshelve refine (@Build_NatIso _ (Box_lvl B) (Precomp (mm_lift_idx g) (Box_lvl A))
+    (@Build_NatTrans _ (Box_lvl B) (Precomp (mm_lift_idx g) (Box_lvl A))
       (fun s u => @Build_Sections _ (Precomp (mm_slice (mm_fn g (snd s))) A) (sec u) _)
       (fun s u v E => E) _)
-    (@Build_NatTrans _ (Precomp (lift_idx g) (Box_lvl A)) (Box_lvl B)
+    (@Build_NatTrans _ (Precomp (mm_lift_idx g) (Box_lvl A)) (Box_lvl B)
       (fun s u => @Build_Sections _ (Precomp (mm_slice (snd s)) B) (sec u) _)
       (fun s u v E => E) _) _ _).
   - intros i j h; eapply (psh_eqv_trans _ A); [|exact (sec_coh u i j h)].
