@@ -3,7 +3,7 @@ From VLN Require Export Torsor.
 Import ListNotations.
 
 (** * 2-Axis Unified Syntax [Lambda^Pi_{LN,Box}] and Algebraic Operations
-    Implements Section 3 and Section 5.3.2 of [modal_dependent_v_ln_type_theory.md]:
+    Implements Section 3 and Section 5.3.2 of [docs/modal_dependent_v_ln_type_theory.md]:
     - No [abs] node and no start-point label on syntax nodes.
     - Local bound variables [TBVar phi y] (index axis [nat]) and
       outer free parameters [TFVar phi x] (level axis [D]).

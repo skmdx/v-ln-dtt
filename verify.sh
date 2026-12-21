@@ -10,7 +10,7 @@ esac
 src=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)
 tmp_base=${TMPDIR:-"$src/../../../tmp/volatile"}
 mkdir -p "$tmp_base"
-build=$(CDPATH="" cd -- "$tmp_base" && mktemp -d "$PWD/vln-verify.XXXXXXXX")
+build=$(CDPATH='' cd -- "$tmp_base" && mktemp -d "$PWD/vln-verify.XXXXXXXX")
 trap 'rm -rf -- "$build"' EXIT
 trap 'exit 1' HUP INT TERM
 
