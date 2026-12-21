@@ -191,13 +191,21 @@ Lemma wf_unbox c : wf_raw (TUnbox [] c) <-> norm_pi c /\ lc_at 0 c /\ pfree c.
 Proof. unfold wf_raw, seal_valid; simpl; split; [intros [[_ N] [? [_ L]]]; auto|].
   intros [? ?]; split; [auto|exists 0; auto]. Qed.
 
+Lemma wf_uop op k : wf_raw (TUOp [] op k) <-> wf_raw k.
+Proof.
+  unfold wf_raw, seal_valid; simpl; split.
+  - intros [[_ N] [n [_ C]]]; eauto.
+  - intros [N [n C]]; split; [auto|exists n; auto].
+Qed.
+
 (** One constructor for a prefix binder handles every node. The beta
     rule tests the original function, then peels its parallel reduct.
     A newly exposed redex is left to the next development. *)
 Inductive pstep : tm -> tm -> Prop :=
 | ps_bvar y : pstep (TBVar [] y) (TBVar [] y)
 | ps_fvar x : pstep (TFVar [] x) (TFVar [] x)
-| ps_sort s : pstep (TSort [] s) (TSort [] s)
+| ps_lvl s : pstep (TLvl [] s) (TLvl [] s)
+| ps_uop op k k' : pstep k k' -> pstep (TUOp [] op k) (TUOp [] op k')
 | ps_bind a b a' b' :
     pstep a a' -> pstep b b' -> pstep (bind a b) (bind a' b')
 | ps_pi a b a' b' :
@@ -247,7 +255,7 @@ Proof.
   refine (tm_ind_mut
     (fun t => forall n, norm_pi t -> lc_at n t -> pstep t t)
     (fun l => forall n, norm_pi_tele l -> lc_at_tele n l -> Forall2 pstep l l)
-    _ _ _ _ _ _ _ _ _); intros; simpl in *; fold_all;
+    _ _ _ _ _ _ _ _ _ _); intros; simpl in *; fold_all;
     repeat match goal with H : _ /\ _ |- _ => destruct H end.
   - constructor.
   - constructor; eauto.
@@ -257,8 +265,10 @@ Proof.
     apply pstep_tconcat; [unfold pstep_tele; eauto|constructor].
   - replace (TApp phi m p) with (tconcat phi (TApp [] m p)) by (simpl; now rewrite app_nil_r).
     apply pstep_tconcat; [unfold pstep_tele; eauto|apply ps_app; eauto].
-  - replace (TSort phi l) with (tconcat phi (TSort [] l)) by (simpl; now rewrite app_nil_r).
+  - replace (TLvl phi l) with (tconcat phi (TLvl [] l)) by (simpl; now rewrite app_nil_r).
     apply pstep_tconcat; [unfold pstep_tele; eauto|constructor].
+  - replace (TUOp phi op t) with (tconcat phi (TUOp [] op t)) by (simpl; now rewrite app_nil_r).
+    apply pstep_tconcat; [unfold pstep_tele; eauto|apply ps_uop; eauto].
   - rewrite <- mk_pi_eq_TPi by assumption.
     apply pstep_mk_pi; [unfold pstep_tele; eauto|constructor; eauto|eauto].
   - replace (TLc phi l) with (tconcat phi (TLc [] l)) by (simpl; now rewrite app_nil_r).
@@ -337,6 +347,7 @@ Proof.
   - split; [exact I|exists (S y); simpl; auto].
   - split; [exact I|exists 0; exact I].
   - split; [exact I|exists 0; exact I].
+  - apply wf_uop; auto.
   - apply wf_bind; auto.
   - apply wf_prod1; auto.
   - apply wf_app; auto.
@@ -431,6 +442,11 @@ Qed.
 
 (** A common peeling law. At a nonempty prefix the body is transformed
     under one binder. At an empty seal use transparency of the payload. *)
+Lemma peel_mapped_bind (f g h : tm -> tm)
+    (B : forall a b, f (bind a b) = bind (h a) (g b)) a u :
+    peel1 (f (bind a u)) = Some (g u).
+Proof. rewrite B; apply peel_bind. Qed.
+
 Lemma peel_map (f g h : tm -> tm)
     (B : forall a b, f (bind a b) = bind (h a) (g b))
     (L : forall l, norm_pi l -> lc_at 0 l ->
@@ -439,13 +455,13 @@ Lemma peel_map (f g h : tm -> tm)
         peel1 (f (TUnbox [] c)) = peel1 (f c)) m b :
   wf_raw m -> peel1 m = Some b -> peel1 (f m) = Some (g b).
 Proof.
-  assert (P : forall a u, peel1 (f (bind a u)) = Some (g u))
-    by (intros; rewrite B; apply peel_bind).
+  pose proof (peel_mapped_bind _ _ _ B) as P.
   revert b; induction m; intros t W E; destruct phi; try discriminate;
     try solve [simpl in E; injection E as <-; apply (P t0 (TBVar phi y))].
   - simpl in E; injection E as <-; apply (P t0 (TFVar phi x)).
   - simpl in E; injection E as <-; apply (P t0 (TApp phi m1 m2)).
-  - simpl in E; injection E as <-; apply (P t0 (TSort phi l)).
+  - simpl in E; injection E as <-; apply (P t0 (TLvl phi l)).
+  - simpl in E; injection E as <-; apply (P t0 (TUOp phi op m)).
   - simpl in E; injection E as <-; apply (P t0 (TPi phi m1 psi m2)).
   - apply wf_lc in W as [N C]; rewrite L by assumption.
     apply IHm; [split; [auto|exists 0; auto]|exact E].
@@ -495,7 +511,8 @@ Proof.
   induction 1; intros xi.
   - apply ps_bvar.
   - apply ps_fvar.
-  - apply ps_sort.
+  - apply ps_lvl.
+  - apply ps_uop; auto.
   - unfold bind; rewrite !ren_idx_tconcat; apply ps_bind; auto.
   - unfold prod1, pi_act; rewrite !ren_idx_mk_pi; apply ps_pi; auto.
   - apply ps_app; auto.
@@ -525,7 +542,8 @@ Proof.
   induction 1; intros sigma tau R.
   - simpl; rewrite !tconcat_nil; auto.
   - apply ps_fvar.
-  - apply ps_sort.
+  - apply ps_lvl.
+  - apply ps_uop; auto.
   - unfold bind; rewrite !subst_idx_tconcat; apply ps_bind; [auto|apply IHpstep2, pstep_up_sub, R].
   - unfold prod1, pi_act; rewrite !subst_idx_mk_pi; apply ps_pi; [auto|apply IHpstep2, pstep_up_sub, R].
   - apply ps_app; auto.
@@ -557,7 +575,8 @@ Proof.
   intros R C E; induction E.
   - apply ps_bvar.
   - simpl; rewrite !tconcat_nil; auto.
-  - apply ps_sort.
+  - apply ps_lvl.
+  - apply ps_uop; auto.
   - unfold bind; rewrite !subst_lvl_par_tconcat; apply ps_bind; auto.
   - unfold prod1, pi_act; rewrite !subst_lvl_par_mk_pi; apply ps_pi; auto.
   - apply ps_app; auto.
@@ -600,7 +619,8 @@ Fixpoint compl t :=
   match t with
   | TBVar phi y => TBVar (map compl phi) y
   | TFVar phi x => TFVar (map compl phi) x
-  | TSort phi s => TSort (map compl phi) s
+  | TLvl phi s => TLvl (map compl phi) s
+  | TUOp phi op k => TUOp (map compl phi) op (compl k)
   | TApp phi m p => tconcat (map compl phi) (develop_app m (compl m) (compl p))
   | TPi phi a psi b => mk_pi (map compl phi) (compl a :: map compl psi) (compl b)
   | TLc phi l => tconcat (map compl phi) (compl l)
@@ -634,7 +654,8 @@ Proof.
   induction 1.
   - apply ps_bvar.
   - apply ps_fvar.
-  - apply ps_sort.
+  - apply ps_lvl.
+  - apply ps_uop; auto.
   - unfold bind; rewrite compl_tconcat; apply ps_bind; assumption.
   - rewrite compl_prod1; apply ps_pi; assumption.
   - rewrite compl_app; unfold develop_app; destruct (peel1 m) as [b|] eqn:E.
@@ -679,6 +700,10 @@ Proof.
   intros W; apply (pstep_lc_at _ _ (pstep_triangle _ _ (pstep_refl _ W))).
 Qed.
 
+Lemma ren_prod xi a b :
+  ren_idx xi (prod1 a b) = prod1 (ren_idx xi a) (ren_idx (up_ren xi) b).
+Proof. unfold prod1, pi_act; rewrite ren_idx_mk_pi; reflexivity. Qed.
+
 Theorem ren_idx_compl t : wf_raw t -> forall xi,
   ren_idx xi (compl t) = compl (ren_idx xi t).
 Proof.
@@ -687,13 +712,12 @@ Proof.
     by eauto.
   clear t R; intros t u R; induction R; intros xi; try reflexivity;
     try solve [simpl; rewrite !tconcat_nil, ren_lc0; [reflexivity|apply compl_lc_at; eauto using pstep_source]].
+  - simpl; now rewrite IHR.
   - unfold bind; rewrite compl_tconcat, !ren_idx_tconcat, compl_tconcat.
     simpl; rewrite IHR1, IHR2; reflexivity.
   - rewrite compl_prod1.
     change (ren_idx xi (prod1 (compl a) (compl b)) = compl (ren_idx xi (prod1 a b))).
-    assert (P : forall u v, ren_idx xi (prod1 u v) = prod1 (ren_idx xi u) (ren_idx (up_ren xi) v)).
-    { intros; unfold prod1, pi_act; rewrite ren_idx_mk_pi; reflexivity. }
-    rewrite !P, compl_prod1, IHR1, IHR2; reflexivity.
+    rewrite !ren_prod, compl_prod1, IHR1, IHR2; reflexivity.
   - rewrite compl_app, develop_ren by (eapply pstep_source; eauto).
     rewrite IHR1, IHR2; symmetry; apply compl_app.
   - rewrite compl_app, develop_ren by (eapply pstep_source; eauto).
@@ -736,26 +760,44 @@ Proof. apply rst_trans. Qed.
 
 (** * Classification of reducts and injectivity *)
 
-Lemma bind_not_sort a b s : bind a b <> TSort [] s.
+Lemma bind_not_lvl a b s : bind a b <> TLvl [] s.
 Proof. destruct b; discriminate. Qed.
 
-Lemma prod1_not_sort a b s : prod1 a b <> TSort [] s.
+Lemma prod1_not_lvl a b s : prod1 a b <> TLvl [] s.
 Proof.
   unfold prod1, pi_act, mk_pi; destruct b; try discriminate; destruct phi; discriminate.
 Qed.
 
-Lemma pstep_sort_inv s u : pstep (TSort [] s) u -> u = TSort [] s.
+Lemma pstep_lvl_inv s u : pstep (TLvl [] s) u -> u = TLvl [] s.
 Proof.
-  remember (TSort [] s) as t; intros E; destruct E; try discriminate.
+  remember (TLvl [] s) as t; intros E; destruct E; try discriminate.
   - reflexivity.
-  - eapply bind_not_sort in Heqt; contradiction.
-  - eapply prod1_not_sort in Heqt; contradiction.
+  - eapply bind_not_lvl in Heqt; contradiction.
+  - eapply prod1_not_lvl in Heqt; contradiction.
 Qed.
 
-Lemma msteps_sort_inv s u : msteps (TSort [] s) u -> u = TSort [] s.
+Lemma msteps_lvl_inv s u : msteps (TLvl [] s) u -> u = TLvl [] s.
 Proof.
-  remember (TSort [] s) as t; intros E; induction E; [reflexivity|].
-  subst x; rewrite (pstep_sort_inv _ _ H) in *; apply IHE; reflexivity.
+  remember (TLvl [] s) as t; intros E; induction E; [reflexivity|].
+  subst x; rewrite (pstep_lvl_inv _ _ H) in *; apply IHE; reflexivity.
+Qed.
+
+Lemma pstep_uop_inv op k u : pstep (TUOp [] op k) u ->
+  exists v, u = TUOp [] op v /\ pstep k v.
+Proof.
+  remember (TUOp [] op k) as t; intros E; destruct E; try discriminate.
+  - injection Heqt as -> ->; eauto.
+  - destruct b; discriminate.
+  - unfold prod1, pi_act, mk_pi in Heqt; destruct b; try discriminate; destruct phi; discriminate.
+Qed.
+
+Lemma msteps_uop_inv op k u : msteps (TUOp [] op k) u ->
+  exists v, u = TUOp [] op v /\ msteps k v.
+Proof.
+  remember (TUOp [] op k) as t; intros E; revert k Heqt; induction E; intros k Q; subst x.
+  - eexists; split; [reflexivity|constructor].
+  - destruct (pstep_uop_inv _ _ _ H) as [v [-> R]].
+    destruct (IHE _ eq_refl) as [w [-> S]]; exists w; split; [reflexivity|eapply rt_cons; eauto].
 Qed.
 
 Definition pi_parts t a b := pi_dom t = Some a /\ pi_cod t = Some b.
@@ -820,20 +862,53 @@ Proof.
   exact (proj1 (rt_preserves pstep_preserves _ _ W E)).
 Qed.
 
-Theorem conv_sort_inj s r : Conv (TSort [] s) (TSort [] r) -> s = r.
+Theorem conv_lvl_inj s r : Conv (TLvl [] s) (TLvl [] r) -> s = r.
 Proof.
   intros E; destruct (conv_join _ _ E) as [w [_ [L M]]].
-  apply msteps_sort_inv in L; apply msteps_sort_inv in M; congruence.
+  apply msteps_lvl_inv in L; apply msteps_lvl_inv in M; congruence.
 Qed.
 
-Theorem conv_sort_pi_absurd s a psi b : ~ Conv (TSort [] s) (TPi [] a psi b).
+Theorem conv_lvl_pi_absurd s a psi b : ~ Conv (TLvl [] s) (TPi [] a psi b).
 Proof.
   intros E; destruct (conv_join _ _ E) as [w [_ [L M]]].
-  apply msteps_sort_inv in L; subst w.
+  apply msteps_lvl_inv in L; subst w.
   assert (P : exists c, pi_parts (TPi [] a psi b) a c)
     by (destruct psi; eexists; split; reflexivity).
   destruct P as [c P], (msteps_parts _ _ M _ _ P) as [? [? [[D _] _]]]; discriminate.
 Qed.
+
+Theorem conv_uop_inj op1 op2 k1 k2 : Conv (TUOp [] op1 k1) (TUOp [] op2 k2) ->
+  op1 = op2 /\ Conv k1 k2.
+Proof.
+  intros E; destruct (conv_wf _ _ E) as [X Y]; rewrite wf_uop in X, Y.
+  destruct (conv_join _ _ E) as [w [W [L M]]].
+  destruct (msteps_uop_inv _ _ _ L) as [x [-> P]], (msteps_uop_inv _ _ _ M) as [y [Q R]].
+  injection Q as -> ->; split; auto.
+  apply conv_iff_joinable; auto; exists y; split; [rewrite wf_uop in W|]; auto.
+Qed.
+Corollary conv_u_inj k l : Conv (TU [] k) (TU [] l) -> Conv k l.
+Proof. apply conv_uop_inj. Qed.
+Corollary conv_levellt_inj k l : Conv (TLevelLt [] k) (TLevelLt [] l) -> Conv k l.
+Proof. apply conv_uop_inj. Qed.
+Corollary conv_succ_inj k l : Conv (TSucc [] k) (TSucc [] l) -> Conv k l.
+Proof. apply conv_uop_inj. Qed.
+
+Theorem conv_lvl_uop_absurd b op k : ~ Conv (TLvl [] b) (TUOp [] op k).
+Proof.
+  intros E; destruct (conv_join _ _ E) as [w [_ [L M]]].
+  apply msteps_lvl_inv in L; destruct (msteps_uop_inv _ _ _ M) as [? [Q _]]; congruence.
+Qed.
+Theorem conv_uop_pi_absurd op k a psi b : ~ Conv (TUOp [] op k) (TPi [] a psi b).
+Proof.
+  intros E; destruct (conv_join _ _ E) as [w [_ [L M]]].
+  destruct (msteps_uop_inv _ _ _ L) as [? [-> _]].
+  assert (P : exists c, pi_parts (TPi [] a psi b) a c)
+    by (destruct psi; eexists; split; reflexivity).
+  destruct P as [c P], (msteps_parts _ _ M _ _ P) as [? [? [[D _] _]]]; discriminate.
+Qed.
+Corollary conv_u_pi_absurd k a b : ~ Conv (TU [] k) (prod1 a b).
+Proof. unfold prod1, pi_act, mk_pi; destruct b; try apply conv_uop_pi_absurd;
+  destruct phi; apply conv_uop_pi_absurd. Qed.
 
 Theorem conv_pi_inj a1 b1 a2 b2 :
   wf_raw a1 -> wf_raw b1 -> wf_raw a2 -> wf_raw b2 ->
@@ -918,10 +993,17 @@ Proof.
   intros E; pose proof (conv_tconcat _ _ _ _ E (pstep_conv _ _ (ps_fvar x))) as H.
   simpl in H; now rewrite !app_nil_r in H.
 Qed.
-Lemma conv_sort phi phi' s :
-  Conv_tele phi phi' -> Conv (TSort phi s) (TSort phi' s).
+Lemma conv_lvl phi phi' s :
+  Conv_tele phi phi' -> Conv (TLvl phi s) (TLvl phi' s).
 Proof.
-  intros E; pose proof (conv_tconcat _ _ _ _ E (pstep_conv _ _ (ps_sort s))) as H.
+  intros E; pose proof (conv_tconcat _ _ _ _ E (pstep_conv _ _ (ps_lvl s))) as H.
+  simpl in H; now rewrite !app_nil_r in H.
+Qed.
+Lemma conv_uop phi phi' op k k' :
+  Conv_tele phi phi' -> Conv k k' -> Conv (TUOp phi op k) (TUOp phi' op k').
+Proof.
+  intros E K; pose proof (conv_tconcat _ _ _ _ E
+    (conv_map (TUOp [] op) (ps_uop op) _ _ K)) as H.
   simpl in H; now rewrite !app_nil_r in H.
 Qed.
 Lemma conv_app phi phi' m m' p p' :
@@ -971,20 +1053,24 @@ Lemma conv_sub_idx p p' k t u :
   Conv p p' -> Conv t u -> Conv (sub_idx p k t) (sub_idx p' k u).
 Proof. apply (conv_map2 (fun q => sub_idx q k)); auto using pstep_sub_idx. Qed.
 
+Lemma msteps_sub_lvl_conv x t q r : wf_raw t -> wf_raw q -> lc_at 0 q ->
+  msteps q r -> Conv (sub_lvl q x t) (sub_lvl r x t).
+Proof.
+  intros W Q L R; induction R.
+  - apply pstep_conv, pstep_sub_lvl; auto using pstep_refl.
+  - eapply conv_trans; [apply pstep_conv, pstep_sub_lvl; [exact L|exact H|auto using pstep_refl]|].
+    apply IHR; eauto using pstep_lc_at, pstep_wf_raw.
+Qed.
+
 Lemma conv_sub_lvl p p' x t u :
   lc_at 0 p -> lc_at 0 p' -> Conv p p' -> Conv t u ->
   Conv (sub_lvl p x t) (sub_lvl p' x u).
 Proof.
   intros C D P T; destruct (conv_wf _ _ T) as [W _].
-  assert (F : forall q r, wf_raw q -> lc_at 0 q -> msteps q r -> Conv (sub_lvl q x t) (sub_lvl r x t)).
-  { intros q r Q L R; induction R.
-    - apply pstep_conv, pstep_sub_lvl; auto using pstep_refl.
-    - eapply conv_trans; [apply pstep_conv, pstep_sub_lvl; [exact L|exact H|auto using pstep_refl]|].
-      apply IHR; eauto using pstep_lc_at, pstep_wf_raw. }
   destruct (conv_join _ _ P) as [w [_ [A B]]].
   destruct (conv_wf _ _ P) as [X Y].
-  eapply conv_trans; [exact (F p w X C A)|].
-  eapply conv_trans; [apply conv_sym, (F p' w Y D B)|].
+  eapply conv_trans; [exact (msteps_sub_lvl_conv _ _ _ _ W X C A)|].
+  eapply conv_trans; [apply conv_sym, (msteps_sub_lvl_conv _ _ _ _ W Y D B)|].
   apply conv_map; auto using pstep_sub_lvl, pstep_refl.
 Qed.
 
@@ -1165,6 +1251,7 @@ Inductive step : tm -> tm -> Prop :=
 | st_cod a b b' : step b b' -> step (prod1 a b) (prod1 a b')
 | st_fun m m' p : step m m' -> step (TApp [] m p) (TApp [] m' p)
 | st_arg m p p' : step p p' -> step (TApp [] m p) (TApp [] m p')
+| st_uop op k k' : step k k' -> step (TUOp [] op k) (TUOp [] op k')
 | st_lc l l' : step l l' -> step (TLc [] l) (TLc [] l')
 | st_unbox c c' : step c c' -> step (TUnbox [] c) (TUnbox [] c').
 
@@ -1205,7 +1292,7 @@ Qed.
 
 Lemma step_pfree t u : step t u -> wf_raw t -> pfree t -> pfree u.
 Proof.
-  induction 1; rewrite ?wf_app, ?wf_bind, ?wf_prod1, ?bind_pfree, ?prod1_pfree;
+  induction 1; rewrite ?wf_uop, ?wf_app, ?wf_bind, ?wf_prod1, ?bind_pfree, ?prod1_pfree;
     simpl; try solve [intuition auto].
   - intros [M P] [_ [F G]]; auto using pfree_apply_at.
   - rewrite wf_lc; intuition auto using wf_closed.
@@ -1215,7 +1302,7 @@ Qed.
 Lemma step_lc_at t u : step t u -> wf_raw t -> forall n, lc_at n t -> lc_at n u.
 Proof.
   induction 1; intros W n;
-    rewrite ?wf_app, ?wf_bind, ?wf_prod1 in W;
+    rewrite ?wf_uop, ?wf_app, ?wf_bind, ?wf_prod1 in W;
     rewrite ?bind_lc, ?prod1_lc; simpl; try solve [intuition auto].
   - destruct W as [M P]; intros [_ [C D]].
     auto using lc_at_apply_at.
@@ -1237,6 +1324,7 @@ Proof.
   - apply wf_prod1 in W as [A B]; apply (conv_map2 prod1); auto using ps_pi, conv_refl.
   - apply wf_app in W as [M P]; apply conv_app; auto using conv_refl; constructor.
   - apply wf_app in W as [M P]; apply conv_app; auto using conv_refl; constructor.
+  - rewrite wf_uop in W; apply (conv_map (TUOp [] op)); auto using ps_uop.
   - apply wf_lc in W as [N C]; apply conv_lc; [constructor| | |]; eauto using wf_closed, step_lc_at.
   - apply wf_unbox in W as [N [C F]]; apply conv_unbox; [constructor| | | | |];
       eauto using wf_closed, step_lc_at, step_pfree.
