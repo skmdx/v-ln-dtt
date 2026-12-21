@@ -186,6 +186,8 @@ Print Assumptions nonfibrant_levellt.
 Print Assumptions inhabited_levellt.
 Print Assumptions no_level_codomain.
 Print Assumptions no_self_universe.
+Print Assumptions lim_lt_lim.
+Print Assumptions lim_plus_lt_next.
 Print Assumptions nat_lvl_lt_omega.
 Print Assumptions usort_in_usort.
 Print Assumptions cumul_strict.
@@ -196,6 +198,7 @@ Print Assumptions Id_poly_ty_typed.
 Print Assumptions I_poly_bounded_typed.
 Print Assumptions I_poly_omega_typed.
 Print Assumptions I_poly_self_app.
+Print Assumptions I_poly_omega_self_app.
 Print Assumptions hastype_open_lvl.
 Print Assumptions adj_delta_glob_idx.
 Print Assumptions adj_delta_glob_lvl.

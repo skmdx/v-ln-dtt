@@ -37,28 +37,24 @@ Fixpoint lookup_idx (d : ictx) (y : nat) : option tm :=
                 (match y with 0 => Some A | S z => lookup_idx d' z end)
   end.
 
-(** Level arithmetic. The two blocks are the finite ordinals and omega+n. *)
-Record ord2 := Ord { ord_omega : bool; ord_fin : nat }.
-Definition ord_zero := Ord false 0.
-Definition ord_lim := Ord true 0.
-Definition ord_succ a := Ord (ord_omega a) (S (ord_fin a)).
+(** Ordinals below omega squared, written omega * tier + finite part. *)
+Record ord_w2 := Ord { ord_tier : nat; ord_fin : nat }.
+Definition ord_zero := Ord 0 0.
+Definition ord_lim (t : nat) := Ord t 0.
+Definition ord_succ a := Ord (ord_tier a) (S (ord_fin a)).
 Definition ord_le a b :=
-  match ord_omega a, ord_omega b with
-  | false, true => True | true, false => False
-  | _, _ => ord_fin a <= ord_fin b
-  end.
+  ord_tier a < ord_tier b \/ (ord_tier a = ord_tier b /\ ord_fin a <= ord_fin b).
 Definition ord_lt a b := ord_le (ord_succ a) b.
 
 Inductive LvlWf G d i n : tm -> Prop :=
-| lw_zero : LvlWf G d i n (TZero [])
-| lw_omega : LvlWf G d i n (TOmega [])
+| lw_lim t : LvlWf G d i n (TLim [] t)
 | lw_succ k : LvlWf G d i n k -> LvlWf G d i n (TSucc [] k)
 | lw_bvar y u : y < n -> lookup_idx d y = Some (TLevelLt [] u) -> LvlWf G d i n (TBVar [] y)
 | lw_fvar x u : d_lt x i -> lookup_lvl G x = Some (TLevelLt [] u) -> LvlWf G d i n (TFVar [] x).
 
-Fixpoint eval_lvl (F : D -> ord2) (B : nat -> ord2) (k : tm) : ord2 :=
+Fixpoint eval_lvl (F : D -> ord_w2) (B : nat -> ord_w2) (k : tm) : ord_w2 :=
   match k with
-  | TOmega [] => ord_lim
+  | TLvl [] t => ord_lim t
   | TSucc [] t => ord_succ (eval_lvl F B t)
   | TBVar [] y => B y
   | TFVar [] x => F x
@@ -75,13 +71,13 @@ Definition LvlLt G d i n k l := LvlWf G d i n k /\ LvlWf G d i n l /\
   forall F B, ValidVal G d i n F B -> ord_lt (eval_lvl F B k) (eval_lvl F B l).
 
 Lemma ord_trans a b c : ord_le a b -> ord_le b c -> ord_le a c.
-Proof. destruct a as [[]], b as [[]], c as [[]]; cbv [ord_lt ord_le ord_succ ord_omega ord_fin ord_lim ord_zero]; intuition lia. Qed.
+Proof. unfold ord_le, ord_succ; simpl; lia. Qed.
 Lemma ord_mono a b : ord_le a b -> ord_le (ord_succ a) (ord_succ b).
-Proof. destruct a as [[]], b as [[]]; cbv [ord_lt ord_le ord_succ ord_omega ord_fin ord_lim ord_zero]; intuition lia. Qed.
+Proof. unfold ord_le, ord_succ; simpl; lia. Qed.
 Lemma ord_refl a : ord_le a a.
-Proof. destruct a as [[]]; cbv [ord_lt ord_le ord_succ ord_omega ord_fin ord_lim ord_zero]; auto. Qed.
+Proof. unfold ord_le, ord_succ; simpl; lia. Qed.
 Lemma ord_next a : ord_le a (ord_succ a).
-Proof. destruct a as [[]]; cbv [ord_lt ord_le ord_succ ord_omega ord_fin ord_lim ord_zero]; auto. Qed.
+Proof. unfold ord_le, ord_succ; simpl; lia. Qed.
 Lemma lvl_le_refl G d i n k : LvlWf G d i n k -> LvlLe G d i n k k.
 Proof. repeat split; auto using ord_refl. Qed.
 Lemma lvl_le_trans G d i n k l m :
@@ -101,10 +97,10 @@ Proof. eauto using lvl_lt_le_trans, lvl_lt_le. Qed.
 Lemma lvl_zero_le G d i n k : LvlWf G d i n k -> LvlLe G d i n (TZero []) k.
 Proof.
   intros K; split; [constructor|split; auto]; intros F B _; simpl.
-  destruct (eval_lvl F B k) as [[]]; cbv [ord_lt ord_le ord_succ ord_omega ord_fin ord_lim ord_zero]; auto using Nat.le_0_l.
+  unfold ord_le, ord_lim; simpl; lia.
 Qed.
 Lemma lvl_zero_omega G d i n : LvlLt G d i n (TZero []) (TOmega []).
-Proof. repeat constructor. Qed.
+Proof. repeat split; try constructor; intros; left; simpl; lia. Qed.
 Lemma lvl_lt_succ G d i n k : LvlWf G d i n k -> LvlLt G d i n k (TSucc [] k).
 Proof. intros; repeat split; auto using lw_succ; intros; apply ord_refl. Qed.
 Lemma lvl_succ_omega G d i n k :
@@ -112,7 +108,7 @@ Lemma lvl_succ_omega G d i n k :
 Proof.
   intros [K [L P]]; repeat split; auto using lw_succ.
   intros F B V; specialize (P F B V); simpl in *.
-  destruct (eval_lvl F B k) as [[]]; cbv [ord_lt ord_le ord_succ ord_omega ord_fin ord_lim ord_zero] in *; intuition lia.
+  unfold ord_lt, ord_le, ord_succ, ord_lim in *; simpl in *; lia.
 Qed.
 Lemma lvl_le_succ_mono G d i n k l :
   LvlLe G d i n k l -> LvlLe G d i n (TSucc [] k) (TSucc [] l).
@@ -128,7 +124,7 @@ Proof.
 Qed.
 Lemma lvl_normal G d i n k : LvlWf G d i n k -> forall t, pstep k t -> t = k.
 Proof.
-  induction 1; intros t R; try solve [eapply pstep_lvl_inv; eauto].
+  induction 1; intros v' R; try solve [eapply pstep_lvl_inv; eauto].
   - destruct (pstep_uop_inv _ _ _ R) as [w [-> P]]; now rewrite (IHLvlWf _ P).
   - remember (TBVar [] y) as v; destruct R; try discriminate; [congruence|destruct b; discriminate|].
     unfold prod1, pi_act, mk_pi in Heqv; destruct b; try discriminate; destruct phi; discriminate.
@@ -214,6 +210,9 @@ Proof.
   eapply cum_u; [|exact (map_le _ _ _ _ _ _ _ _ _ _ _ R H0)|]; rewrite <- E; auto.
 Qed.
 
+Definition seal_env (m : seal_mode) (G : lctx) (i : D) : lctx * D :=
+  match m with SLocal => (G, i) | STotal => (lctx_emp, d0) end.
+
 (** Single-binder presentation. [bind] adds one prefix to any node,
     [prod1] adds a domain and normalizes. The telescope rules follow below. *)
 Inductive WfCtx : lctx -> ictx -> D -> nat -> Prop :=
@@ -240,10 +239,10 @@ with HasType : lctx -> ictx -> D -> nat -> tm -> tm -> Prop :=
     HasType G d i n (prod1 a b) (TU [] k)
 | h_app G d i n m p a b : HasType G d i n m (prod1 a b) ->
     HasType G d i n p a -> HasType G d i n (TApp [] m p) (sub_idx p 0 b)
-| h_lc G d i n m T k : WfCtx G d i n -> HasType G [] i 0 T (TU [] k) ->
-    HasType G [] i 0 m T -> HasType G d i n (TLc [] m) T
-| h_unbox G d i n m T k : WfCtx G d i n -> HasType lctx_emp [] d0 0 T (TU [] k) ->
-    HasType lctx_emp [] d0 0 m T -> HasType G d i n (TUnbox [] m) T
+| h_seal G d i n s m T k : WfCtx G d i n ->
+    HasType (fst (seal_env s G i)) [] (snd (seal_env s G i)) 0 T (TU [] k) ->
+    HasType (fst (seal_env s G i)) [] (snd (seal_env s G i)) 0 m T ->
+    HasType G d i n (TSeal s [] m) T
 | ty_cumul G d i n m A B k : HasType G d i n m A -> Cumul G d i n A B ->
     HasType G d i n B (TU [] k) -> HasType G d i n m B
 with WfDomAt : lctx -> ictx -> D -> nat -> tm -> tm -> Prop :=
@@ -282,7 +281,8 @@ Lemma emp_free G d i n m T : HasType G d i n m T -> G = lctx_emp -> pfree m.
 Proof.
   induction 1 using typing_ind with (P0:=fun G _ _ _ a _ _ => G = lctx_emp -> pfree a);
     intros E; rewrite ?bind_pfree, ?prod1_pfree; simpl; auto; subst;
-    try discriminate; unfold LvlLt in *; intuition eauto using lvl_free.
+    try discriminate; unfold LvlLt in *; try solve [intuition eauto using lvl_free].
+  destruct s; simpl in *; auto.
 Qed.
 Theorem hastype_emp_pfree d i n m T :
   HasType lctx_emp d i n m T -> pfree m.
@@ -294,14 +294,14 @@ Proof.
   induction 1 using typing_ind with
     (P0:=fun _ _ i n a _ _ => wf_raw a /\ lc_at n a /\ lvl_below i a);
     rewrite ?wf_bind, ?bind_lc, ?bind_lvl, ?wf_prod1, ?prod1_lc, ?prod1_lvl,
-            ?wf_app, ?wf_lc, ?wf_unbox, ?wf_uop; simpl; try tauto.
+            ?wf_app, ?wf_seal, ?wf_uop; simpl; try tauto.
   - rewrite <- (wfctx_length _ _ _ _ w).
     split; [apply (pstep_source _ _ (ps_bvar y))|eauto 6 using lookup_bound].
   - split; [apply (pstep_source _ _ (ps_fvar x))|auto].
   - apply (lvl_scope _ _ _ _ _ (proj1 l)).
   - pose proof (lvl_scope _ _ _ _ _ (proj1 l0)); tauto.
-  - unfold wf_raw in *; tauto.
-  - pose proof (hastype_emp_pfree _ _ _ _ _ H0); unfold wf_raw in *; tauto.
+  - destruct s; simpl in *; unfold wf_raw in *; [tauto|].
+    specialize (hastype_emp_pfree _ _ _ _ _ H0) as F; tauto.
   - pose proof (lvl_scope _ _ _ _ _ (proj1 (proj2 l))); tauto.
 Qed.
 Theorem hastype_wf_raw G d i n m T : HasType G d i n m T -> wf_raw m.
@@ -357,7 +357,6 @@ Proof.
     destruct (term_scope _ _ _ _ _ _ H0) as [R [L _]].
     split; [auto using wf_raw_sub_idx|apply lc_at_sub_idx; rewrite ?Nat.sub_0_r; auto using Nat.le_0_l].
   - destruct IHHasType2; split; eauto using lc_at_mono, Nat.le_0_l.
-  - destruct IHHasType2; split; eauto using lc_at_mono, Nat.le_0_l.
   - pose proof (term_scope _ _ _ _ _ _ H0); tauto.
   - eauto using raw_uop.
 Qed.
@@ -365,7 +364,7 @@ Qed.
     how many entries were packed into the syntax node. *)
 Inductive Head :=
 | Atom | Unary (op : uop) (k : tm) | Binder (a b : tm) | Product (a b : tm) | Application (m p : tm)
-| LocalSeal (m : tm) | TotalSeal (m : tm).
+| Seal (s : seal_mode) (m : tm).
 
 Definition view t :=
   match t with
@@ -376,13 +375,11 @@ Definition view t :=
   | TUOp (a::q) op k => Binder a (TUOp q op k)
   | TUOp [] op k => Unary op k
   | TPi (a::q) b r c => Binder a (TPi q b r c)
-  | TLc (a::q) m => Binder a (TLc q m)
-  | TUnbox (a::q) m => Binder a (TUnbox q m)
+  | TSeal s (a::q) m => Binder a (TSeal s q m)
   | TPi [] a [] b => Product a b
   | TPi [] a (b::r) c => Product a (TPi [] b r c)
   | TApp [] m p => Application m p
-  | TLc [] m => LocalSeal m
-  | TUnbox [] m => TotalSeal m
+  | TSeal s [] m => Seal s m
   | _ => Atom
   end.
 Lemma view_bind a b : view (bind a b) = Binder a b.
@@ -402,8 +399,9 @@ Definition Generated G d i n h T :=
       HasType G (a::d) i (S n) b (TU [] (lift_idx 1 0 k)) /\ Cumul G d i n (TU [] k) T
   | Application m p => exists a b, HasType G d i n m (prod1 a b) /\
       HasType G d i n p a /\ Cumul G d i n (sub_idx p 0 b) T
-  | LocalSeal m => exists U s, HasType G [] i 0 U (TU [] s) /\ HasType G [] i 0 m U /\ Cumul G d i n U T
-  | TotalSeal m => exists U s, HasType lctx_emp [] d0 0 U (TU [] s) /\ HasType lctx_emp [] d0 0 m U /\ Cumul G d i n U T
+  | Seal s m => exists U k,
+      HasType (fst (seal_env s G i)) [] (snd (seal_env s G i)) 0 U (TU [] k) /\
+      HasType (fst (seal_env s G i)) [] (snd (seal_env s G i)) 0 m U /\ Cumul G d i n U T
   end.
 Lemma generation G d i n m T : HasType G d i n m T -> Generated G d i n (view m) T.
 Proof.
@@ -429,7 +427,7 @@ Proof. destruct 1; auto; intros E; exfalso; apply (E u); auto. Qed.
 
 (** Renamings respect lifted lookup. *)
 Lemma lift_one t : lift_idx 1 0 t = ren_idx S t.
-Proof. rewrite lift_idx_eq_ren_idx; apply ren_idx_ext; intros y; apply Nat.add_1_r. Qed.
+Proof. apply ren_idx_ext; intros y; apply Nat.add_1_r. Qed.
 Lemma ren_lift xi t :
   ren_idx (up_ren xi) (lift_idx 1 0 t) = lift_idx 1 0 (ren_idx xi t).
 Proof. rewrite !lift_one, !ren_idx_comp; reflexivity. Qed.
@@ -522,9 +520,7 @@ Proof.
   - rewrite ren_idx_sub_idx0.
     specialize (IHHasType1 _ _ _ W R); rewrite ren_prod in IHHasType1; eapply h_app; eauto.
   - destruct (term_scope _ _ _ _ _ _ H) as [[N _] [C _]].
-    rewrite (ren_lc0 _ _ C); eauto using h_lc.
-  - destruct (term_scope _ _ _ _ _ _ H) as [[N _] [C _]].
-    rewrite (ren_lc0 _ _ C); eauto using h_unbox.
+    rewrite (ren_lc0 _ _ C); eauto using h_seal.
   - eapply ty_cumul; [apply IHHasType1|eapply cumul_ren_idx; [exact (hastype_wfctx _ _ _ _ _ _ H)| | |]|apply IHHasType2]; eauto using hastype_wfctx.
   - apply dom_at_ty; apply IHHasType; auto.
   - pose proof (levels_ren _ _ _ _ _ _ _ w W R) as Dv.
@@ -630,7 +626,7 @@ Theorem Typing_subst_idx G d i n m T : HasType G d i n m T ->
 Proof.
   induction 1 using typing_ind with (P0:=fun G d i n a k _ => forall e r s,
     WfCtx G e i r -> SubCtx G d i e r s -> WfDomAt G e i r (subst_idx s a) (subst_idx s k));
-    intros e' r s W R.
+    intros e' r sigma W R.
   - simpl; rewrite tconcat_nil; apply (proj1 (proj2 R)); auto.
   - destruct (level_entry _ _ _ _ w _ _ e) as [_ [? [? V]]].
     destruct (dom_scope _ _ _ _ _ _ V) as [[N _] [C _]].
@@ -645,9 +641,7 @@ Proof.
   - rewrite subst_idx_sub_idx0 by (intros; apply (proj1 R)).
     specialize (IHHasType1 _ _ _ W R); rewrite subst_prod in IHHasType1; eapply h_app; eauto.
   - destruct (term_scope _ _ _ _ _ _ H) as [[N _] [C _]].
-    rewrite (subst_idx_lc0_id _ _ N C); eauto using h_lc.
-  - destruct (term_scope _ _ _ _ _ _ H) as [[N _] [C _]].
-    rewrite (subst_idx_lc0_id _ _ N C); eauto using h_unbox.
+    rewrite (subst_idx_lc0_id _ _ N C); eauto using h_seal.
   - eapply ty_cumul; [apply IHHasType1|eapply cumul_subst_idx; [exact (hastype_wfctx _ _ _ _ _ _ H)| | |]|apply IHHasType2]; eauto using hastype_wfctx.
   - apply dom_at_ty; apply IHHasType; auto.
   - pose proof (levels_subst _ _ _ _ _ _ _ w W R) as Dv.
@@ -709,13 +703,15 @@ Proof.
   induction 1 using typing_ind with (P0:=fun G d i n a k _ =>
     forall F j, WfCtx F d j n -> Includes G i F j -> WfDomAt F d j n a k);
     intros F j W E; pose proof (levels_weaken _ d _ n _ _ E) as R;
-    eauto 6 using h_bvar, h_app, h_unbox, ty_cumul, cumul_weaken_lvl, dom_at_ty.
+    eauto 6 using h_bvar, h_app, ty_cumul, cumul_weaken_lvl, dom_at_ty.
   - destruct (E _ _ d1 e); eauto using h_fvar.
   - apply h_lvl; auto; exact (map_lt _ _ _ _ _ _ _ _ _ _ _ R l).
   - apply h_univ; auto; exact (map_lt _ _ _ _ _ _ _ _ _ _ _ R l0).
   - eapply h_bind; [eauto|apply IHHasType2|apply IHHasType3]; eauto using extend.
   - eapply h_prod; [eauto|apply IHHasType0]; eauto using extend.
-  - eapply h_lc; [exact W|apply IHHasType1|apply IHHasType2]; eauto using wfctx_base.
+  - destruct s; simpl in *.
+    + eapply h_seal; [exact W|apply IHHasType1|apply IHHasType2]; eauto using wfctx_base.
+    + eauto using h_seal.
   - apply dom_at_lvl; [auto|exact (map_lt _ _ _ _ _ _ _ _ _ _ _ R l)|apply R; auto].
 Qed.
 Lemma dom_rebase G d i n a k F j : WfDomAt G d i n a k ->
@@ -809,76 +805,87 @@ Qed.
 Theorem lvl_lt_irrefl G d i n k : WfCtx G d i n -> ~ LvlLt G d i n k k.
 Proof.
   intros W [_ [_ P]]; specialize (P _ _ (valid_zero _ _ _ _ W)).
-  destruct (eval_lvl _ _ k) as [[]]; cbv [ord_lt ord_le ord_succ ord_omega ord_fin] in P; lia.
+  unfold ord_lt, ord_le, ord_succ in P; simpl in P; lia.
 Qed.
 
-Lemma omega_wf G d i n m : LvlWf G d i n (omega_plus m).
+Lemma lim_plus_wf G d i n t m : LvlWf G d i n (lim_plus t m).
 Proof. induction m; simpl; constructor; auto. Qed.
-Lemma eval_omega F B m : eval_lvl F B (omega_plus m) = Ord true m.
+Lemma eval_lim_plus F B t m : eval_lvl F B (lim_plus t m) = Ord t m.
 Proof. induction m; simpl; [auto|now rewrite IHm]. Qed.
-Lemma omega_le G d i n m p : m <= p -> LvlLe G d i n (omega_plus m) (omega_plus p).
-Proof. intros; repeat split; auto using omega_wf; intros; rewrite !eval_omega; auto. Qed.
-Definition Bounded G d i n k := exists m, LvlLe G d i n k (omega_plus m).
+
+Lemma lim_le G d i n t u : t <= u -> LvlLe G d i n (TLim [] t) (TLim [] u).
+Proof. intros; split; [constructor|split; [constructor|]]; intros; unfold ord_le; simpl; lia. Qed.
+Theorem lim_lt_lim G d i n t1 t2 : WfCtx G d i n -> t1 < t2 ->
+  LvlLt G d i n (TLim [] t1) (TLim [] t2).
+Proof. intros; split; [constructor|split; [constructor|]]; intros; left; assumption. Qed.
+Theorem lim_plus_lt_next G d i n t m : WfCtx G d i n ->
+  LvlLt G d i n (lim_plus t m) (TLim [] (S t)).
+Proof.
+  intros; split; [apply lim_plus_wf|split; [constructor|]].
+  intros; rewrite eval_lim_plus; left; apply Nat.lt_succ_diag_r.
+Qed.
+
+Definition Bounded G d i n k := exists t, LvlLe G d i n k (TLim [] t).
 Lemma bounded_map G d i n F e j r k f : LevelMap G d i n F e j r f ->
-  (forall m, f (omega_plus m) = omega_plus m) ->
+  (forall m, f (TLim [] m) = TLim [] m) ->
   Bounded G d i n k -> Bounded F e j r (f k).
 Proof.
   intros R E [m P]; exists m; pose proof (map_le _ _ _ _ _ _ _ _ _ _ _ R P) as Q; now rewrite E in Q.
 Qed.
-Lemma bounded_vars G d i n :
+Lemma bounded_vars G d i n : WfCtx G d i n ->
   (forall y u, y < n -> lookup_idx d y = Some (TLevelLt [] u) -> Bounded G d i n (TBVar [] y)) ->
   (forall x u, d_lt x i -> lookup_lvl G x = Some (TLevelLt [] u) -> Bounded G d i n (TFVar [] x)) ->
   forall k, LvlWf G d i n k -> Bounded G d i n k.
 Proof.
-  intros P Q k K; induction K; eauto.
-  - exists 0; apply lvl_zero_le, omega_wf.
-  - exists 0; apply lvl_le_refl, omega_wf.
-  - destruct IHK as [m R]; exists (S m); apply lvl_le_succ_mono; auto.
+  intros W P Q k K; induction K; eauto.
+  - exists t; apply lvl_le_refl, lw_lim.
+  - destruct IHK as [t R]; exists (S t).
+    eapply lvl_le_trans; [apply lvl_le_succ_mono, R|].
+    apply lvl_lt_le, (lim_plus_lt_next _ _ _ _ t 1 W).
 Qed.
-Lemma omega_lift m : lift_idx 1 0 (omega_plus m) = omega_plus m.
-Proof. induction m; simpl; congruence. Qed.
 Lemma lvl_upper_bound G d i n : WfCtx G d i n -> forall k, LvlWf G d i n k -> Bounded G d i n k.
 Proof.
-  induction 1; apply bounded_vars; intros z u L K; try discriminate.
+  intros W; induction W; apply bounded_vars; try solve [eauto using WfCtx];
+    intros z u L K; try discriminate.
   - assert (E : Includes G i G (d_shift i (Z.of_nat r))).
     { intros x a X A; split; auto; unfold d_lt in *; rewrite d_diff_shift_left; lia. }
     apply (bounded_map _ _ _ _ _ _ _ _ _ _ (levels_weaken _ [] _ 0 _ _ E)); auto.
-    eapply IHWfCtx, lw_fvar; [eapply level_entry; eauto|eauto].
+    eapply IHW, lw_fvar; [eapply level_entry; eauto|eauto].
   - pose proof (levels_weaken _ [] _ 0 _ _ (incl_ext G i A)) as R.
-    pose proof (lvl_outer _ _ _ _ _ _ (c_lvl _ _ _ _ H H0) K) as U.
+    pose proof (lvl_outer _ _ _ _ _ _ (c_lvl _ _ _ _ W H) K) as U.
     simpl in K; destruct (d_eqb z i).
-    + injection K as ->; destruct (IHWfCtx u (proj1 (proj2 (dom_level _ _ _ _ _ _ H0)))) as [m P].
+    + injection K as ->; destruct (IHW u (proj1 (proj2 (dom_level _ _ _ _ _ _ H)))) as [m P].
       exists m; eapply lvl_le_trans; [apply lvl_lt_le, U|exact (map_le _ _ _ _ _ _ _ _ _ _ _ R P)].
     + apply (bounded_map _ _ _ _ _ _ _ _ _ _ R); auto.
-      eapply IHWfCtx, lw_fvar; [eapply level_entry; eauto|eauto].
-  - pose proof (extend _ _ _ _ _ _ H0) as V.
-    pose proof (levels_lift _ _ _ _ _ H V) as R.
+      eapply IHW, lw_fvar; [eapply level_entry; eauto|eauto].
+  - pose proof (extend _ _ _ _ _ _ H) as V.
+    pose proof (levels_lift _ _ _ _ _ W V) as R.
     pose proof (lvl_index _ _ _ _ _ _ V K) as U.
     destruct z; simpl in K.
     + injection K as K; destruct (lift_level_inv _ _ K) as [v [-> ->]].
-      destruct (IHWfCtx v (proj1 (proj2 (dom_level _ _ _ _ _ _ H0)))) as [m P].
+      destruct (IHW v (proj1 (proj2 (dom_level _ _ _ _ _ _ H)))) as [m P].
       exists m; eapply lvl_le_trans; [apply lvl_lt_le, U|].
-      rewrite <- omega_lift; exact (map_le _ _ _ _ _ _ _ _ _ _ _ R P).
+      exact (map_le _ _ _ _ _ _ _ _ _ _ _ R P).
     + destruct (lookup_idx d z) eqn:E; [|discriminate].
       injection K as K; destruct (lift_level_inv _ _ K) as [v [-> ->]].
-      destruct (IHWfCtx _ (index_lwf _ _ _ _ H _ _ E)) as [m P].
+      destruct (IHW _ (index_lwf _ _ _ _ W _ _ E)) as [m P].
       exists m; eapply lvl_le_trans; [apply lvl_lt_le, U|].
-      rewrite <- omega_lift; exact (map_le _ _ _ _ _ _ _ _ _ _ _ R P).
-  - exact (bounded_map _ _ _ _ _ _ _ _ _ _ (levels_lift _ _ _ _ _ H (extend _ _ _ _ _ _ H0))
-      omega_lift (IHWfCtx _ (lw_fvar G d i n z u L K))).
+      exact (map_le _ _ _ _ _ _ _ _ _ _ _ R P).
+  - exact (bounded_map _ _ _ _ _ _ _ _ _ _ (levels_lift _ _ _ _ _ W (extend _ _ _ _ _ _ H))
+      (fun _ => eq_refl) (IHW _ (lw_fvar G d i n z u L K))).
 Qed.
 Lemma lvl_common G d i n k l : WfCtx G d i n -> LvlWf G d i n k -> LvlWf G d i n l ->
-  exists m, LvlLe G d i n k (omega_plus m) /\ LvlLe G d i n l (omega_plus m).
+  exists m, LvlLe G d i n k (TLim [] m) /\ LvlLe G d i n l (TLim [] m).
 Proof.
   intros W K L; destruct (lvl_upper_bound _ _ _ _ W _ K) as [x X],
     (lvl_upper_bound _ _ _ _ W _ L) as [y Y].
-  exists (Nat.max x y); split; eauto using lvl_le_trans, omega_le, Nat.le_max_l, Nat.le_max_r.
+  exists (Nat.max x y); split; eauto using lvl_le_trans, lim_le, Nat.le_max_l, Nat.le_max_r.
 Qed.
 Lemma lvl_outer_bound G d i n a k : WfCtx G (a::d) i (S n) -> LvlWf G (a::d) i (S n) k ->
   exists l, LvlWf G d i n l /\ LvlLe G (a::d) i (S n) k (lift_idx 1 0 l).
 Proof.
   intros W K; destruct (lvl_upper_bound _ _ _ _ W _ K) as [m P].
-  exists (omega_plus m); rewrite omega_lift; auto using omega_wf.
+  exists (TLim [] m); split; [constructor|exact P].
 Qed.
 
 Lemma universe_type G d i n k : WfCtx G d i n -> LvlWf G d i n k ->
@@ -904,7 +911,7 @@ Proof.
   destruct (lvl_outer_bound _ _ _ _ _ _ V L) as [p [P Q]].
   pose proof (dom_ctx _ _ _ _ _ _ A) as W.
   destruct (lvl_common _ _ _ _ _ _ W K P) as [m [R S]].
-  exists (omega_plus m); apply h_prod; [eauto using dom_raise|].
+  exists (TLim [] m); apply h_prod; [eauto using dom_raise|].
   eapply cumul_le; [exact B|eapply lvl_le_trans; [exact Q|]].
   exact (map_le _ _ _ _ _ _ _ _ _ _ _ (levels_lift _ _ _ _ _ W V) S).
 Qed.
@@ -939,8 +946,7 @@ Proof.
     pose proof (Typing_subst_idx _ _ _ _ _ _ B _ _ _ (hastype_wfctx _ _ _ _ _ _ H0)
       (head_morphism_aux _ _ _ _ _ _ H0 (proj2 IHHasType2))) as U.
     rewrite sub_idx_0; exact (valid_ty _ _ _ _ _ _ _ U).
-  - eauto using valid_ty, weaken_closed.
-  - eauto using valid_ty, unbox_in.
+  - destruct s; simpl in *; eauto using valid_ty, weaken_closed, unbox_in.
   - eauto using valid_ty.
   - apply valid_univ, IHHasType.
   - auto.
@@ -998,7 +1004,7 @@ Fixpoint admissible t : Prop :=
   match t with
   | TUOp _ op _ => op <> ULevelLt
   | TApp _ m p => admissible m /\ admissible p
-  | TLc _ m | TUnbox _ m => admissible m
+  | TSeal _ _ m => admissible m
   | _ => True
   end.
 Lemma adm_bind a b : admissible (bind a b) = admissible b.
@@ -1019,16 +1025,17 @@ Lemma adm_prefix phi t : admissible (tconcat phi t) = admissible t.
 Proof. destruct t; auto. Qed.
 Lemma adm_lift t : admissible t -> forall m k, admissible (lift_idx m k t).
 Proof.
+  unfold lift_idx; intros A m k; generalize (lift_ren m k); revert A.
   induction t; simpl; intros; auto.
-  - destruct (y <? length phi + k); exact I.
-  - split; [apply IHt1|apply IHt2]; tauto.
+  split; [apply IHt1|apply IHt2]; tauto.
 Qed.
 Lemma adm_sub p : admissible p -> forall t k, admissible t -> admissible (sub_idx p k t).
 Proof.
-  intros P t; induction t; intros j; simpl; auto; try tauto.
-  - destruct (y <? length phi + j), (y =? length phi + j); simpl; auto; rewrite adm_prefix; auto using adm_lift.
-  - intros []; split; auto.
-  - unfold mk_pi; destruct (sub_idx _ _ t2); simpl; auto; destruct phi0; auto.
+  intros P t; induction t; intros j; unfold sub_idx; simpl; auto; try tauto.
+  - rewrite adm_prefix, upn_sub_single_sub; unfold single_sub.
+    destruct (y <? length phi + j), (y =? length phi + j); simpl; auto using adm_lift.
+  - rewrite !sub_idx_under; intros []; split; auto.
+  - unfold mk_pi; destruct (subst_idx _ t2); simpl; auto; destruct phi0; auto.
 Qed.
 Lemma adm_pres : preserves pstep admissible.
 Proof.
@@ -1101,23 +1108,21 @@ Proof.
   eapply ty_cumul; [eapply change_domain; eauto|apply cum_conv; eauto|exact B].
 Qed.
 
-Lemma lc_out G d i n m T : HasType G d i n (TLc [] m) T -> HasType G d i n m T.
+Lemma seal_payload s G d i n m T : WfCtx G d i n ->
+  HasType (fst (seal_env s G i)) [] (snd (seal_env s G i)) 0 m T -> HasType G d i n m T.
+Proof. destruct s; [apply weaken_closed|apply unbox_in]. Qed.
+
+Lemma seal_out G d i n s m T : HasType G d i n (TSeal s [] m) T -> HasType G d i n m T.
 Proof.
-  intros M; pose proof (generation _ _ _ _ _ _ M) as [U [s [_ [V C]]]].
-  eapply typed_cumul; [eapply weaken_closed; [eapply hastype_wfctx; exact M|exact V]|exact M|auto].
-Qed.
-Lemma unbox_out G d i n m T : HasType G d i n (TUnbox [] m) T -> HasType G d i n m T.
-Proof.
-  intros M; pose proof (generation _ _ _ _ _ _ M) as [U [s [_ [V C]]]].
-  eapply typed_cumul; [eapply unbox_in; [eapply hastype_wfctx; exact M|exact V]|exact M|auto].
+  intros M; destruct (generation _ _ _ _ _ _ M) as [U [k [_ [V C]]]].
+  eapply typed_cumul; [eapply (seal_payload s); [eapply hastype_wfctx; exact M|exact V]|exact M|auto].
 Qed.
 Lemma peel_typed m G d i n x b u : HasType G d i n m (prod1 x b) ->
   peel1 m = Some u -> HasType G (x::d) i (S n) u b.
 Proof.
   induction m using tm_ind; destruct phi; intros M E; try discriminate;
     try (injection E as <-; eapply bind_elim; exact M).
-  - apply IHm; eauto using lc_out.
-  - apply IHm; eauto using unbox_out.
+  apply IHm; eauto using seal_out.
 Qed.
 Definition Pres m u := forall G d i n T, HasType G d i n m T -> HasType G d i n u T.
 Lemma pres_id t : Pres t t.
@@ -1137,7 +1142,7 @@ Proof.
 Qed.
 Lemma lvl_no_step G d i n k : LvlWf G d i n k -> forall t, ~ step k t.
 Proof.
-  induction 1; intros t R.
+  induction 1; intros v' R.
   all: try solve [destruct (step_unary _ _ R _ _ eq_refl) as [v Q]; exact (IHLvlWf _ Q)].
   all: inversion R; subst; try discriminate;
     match goal with
@@ -1194,15 +1199,10 @@ Proof.
   eapply cumul_conv_l; [apply conv_sub_idx; [apply conv_sym, C; eauto using hastype_wf_raw|]|exact E].
   destruct (pi_valid _ _ _ _ _ _ _ N) as [? [_ B]]; eauto using typed_raw.
 Qed.
-Lemma pres_lc m u : Pres m u -> Pres (TLc [] m) (TLc [] u).
+Lemma pres_seal s m u : Pres m u -> Pres (TSeal s [] m) (TSeal s [] u).
 Proof.
-  intros F G d i n T M; pose proof (generation _ _ _ _ _ _ M) as [U [s [S [N E]]]].
-  eapply typed_cumul; [eapply h_lc; [eapply hastype_wfctx; exact M|exact S|apply F, N]|exact M|auto].
-Qed.
-Lemma pres_unbox m u : Pres m u -> Pres (TUnbox [] m) (TUnbox [] u).
-Proof.
-  intros F G d i n T M; pose proof (generation _ _ _ _ _ _ M) as [U [s [S [N E]]]].
-  eapply typed_cumul; [eapply h_unbox; [eapply hastype_wfctx; exact M|exact S|apply F, N]|exact M|auto].
+  intros F G d i n T M; destruct (generation _ _ _ _ _ _ M) as [U [k [S [N E]]]].
+  eapply typed_cumul; [eapply h_seal; [eapply hastype_wfctx; exact M|exact S|apply F, N]|exact M|auto].
 Qed.
 
 Lemma parallel_pres m u : pstep m u -> Pres m u.
@@ -1214,10 +1214,8 @@ Proof.
   - eapply pres_app; eauto using pstep_conv, h_app.
   - eapply pres_app; [exact IHpstep1|exact IHpstep2|auto using pstep_conv|].
     intros; eapply hastype_sub_idx; eauto using peel_typed.
-  - auto using pres_lc.
-  - intros G d i n T M; apply IHpstep; auto using lc_out.
-  - auto using pres_unbox.
-  - intros G d i n T M; apply IHpstep; auto using unbox_out.
+  - auto using pres_seal.
+  - intros G d i n T M; apply IHpstep; eauto using seal_out.
 Qed.
 Theorem subject_reduction_pstep G d i n m T u :
   HasType G d i n m T -> pstep m u -> HasType G d i n u T.
@@ -1316,29 +1314,26 @@ Proof.
   intros G d i n p x b L M P; rewrite apply_bind.
   eapply hastype_sub_idx; [exact P|eapply bind_elim; exact M].
 Qed.
-Lemma applies_lc m : Applies m -> Applies (TLc [] m).
+Lemma seal_env_cases s G i :
+  (fst (seal_env s G i) = G /\ snd (seal_env s G i) = i) \/
+  (fst (seal_env s G i) = lctx_emp /\ snd (seal_env s G i) = d0).
+Proof. destruct s; simpl; auto. Qed.
+
+Lemma applies_seal s m : Applies m -> Applies (TSeal s [] m).
 Proof.
-  intros F G d i n p a b L M P; cbn [apply_at]; destruct p;
-    try solve [eapply F; [exact L|apply lc_out, M|exact P]].
-  destruct phi; [|eapply F; [exact L|apply lc_out, M|exact P]].
-  pose proof (generation _ _ _ _ _ _ M) as [U [s [_ [N E]]]].
-  pose proof (generation _ _ _ _ _ _ P) as [V [t [_ [R C]]]].
-  destruct (term_scope _ _ _ _ _ _ R) as [W [K _]].
-  destruct (fold_payload _ _ _ _ _ _ _ _ _ _ _ _ _ (hastype_wfctx _ _ _ _ _ _ M) (or_introl (conj eq_refl eq_refl)) F L N E R C (conv_lc_out _ W K))
-    as [T [k [A [Z Dv]]]].
-  eapply typed_conv; [eapply h_lc; [eapply hastype_wfctx; exact M|exact A|exact Z]|exact (h_app _ _ _ _ _ _ _ _ M P)|auto].
-Qed.
-Lemma applies_unbox m : Applies m -> Applies (TUnbox [] m).
-Proof.
-  intros F G d i n p a b L M P; cbn [apply_at]; destruct p;
-    try solve [eapply F; [exact L|apply unbox_out, M|exact P]].
-  destruct phi; [|eapply F; [exact L|apply unbox_out, M|exact P]].
-  pose proof (generation _ _ _ _ _ _ M) as [U [s [_ [N E]]]].
-  pose proof (generation _ _ _ _ _ _ P) as [V [t [_ [R C]]]].
-  destruct (term_scope _ _ _ _ _ _ R) as [W [K _]].
-  destruct (fold_payload _ _ _ _ _ _ _ _ _ _ _ _ _ (hastype_wfctx _ _ _ _ _ _ M) (or_intror (conj eq_refl eq_refl)) F L N E R C
-    (conv_unbox_out _ W K (hastype_emp_pfree _ _ _ _ _ R))) as [T [k [A [Z Dv]]]].
-  eapply typed_conv; [eapply h_unbox; [eapply hastype_wfctx; exact M|exact A|exact Z]|exact (h_app _ _ _ _ _ _ _ _ M P)|auto].
+  intros F G d i n p a b L M P.
+  specialize (F G d i n p a b L (seal_out _ _ _ _ _ _ _ M) P) as U.
+  cbn [apply_at]; destruct p; try exact U.
+  destruct phi; [|exact U].
+  destruct (seal_mode_eqb s m0) eqn:E; [|exact U].
+  apply seal_mode_eqb_eq in E; subst m0.
+  destruct (generation _ _ _ _ _ _ M) as [X [r [_ [N Dv]]]].
+  destruct (generation _ _ _ _ _ _ P) as [Y [t [_ [R C]]]].
+  destruct (proj1 (wf_seal s p) (hastype_wf_raw _ _ _ _ _ _ P)) as [B [K J]].
+  destruct (fold_payload _ _ _ _ _ _ _ _ _ _ _ _ _ (hastype_wfctx _ _ _ _ _ _ M)
+    (seal_env_cases s G i) F L N Dv R C (conv_seal_out s _ (wf_closed _ B K) K J))
+    as [T [k [A [Z Q]]]].
+  eapply typed_conv; [eapply h_seal; [eapply hastype_wfctx; exact M|exact A|exact Z]|exact (h_app _ _ _ _ _ _ _ _ M P)|auto].
 Qed.
 Lemma applies_all u : Applies u.
 Proof.
@@ -1350,10 +1345,8 @@ Proof.
   - exact (applies_bind hd (TLvl q l)).
   - exact (applies_bind hd (TUOp q op u)).
   - exact (applies_bind hd (TPi q u1 psi u2)).
-  - apply applies_lc; auto.
-  - exact (applies_bind hd (TLc q u)).
-  - apply applies_unbox; auto.
-  - exact (applies_bind hd (TUnbox q u)).
+  - apply applies_seal; auto.
+  - exact (applies_bind hd (TSeal m q u)).
 Qed.
 Theorem hastype_apply_at G d i n m p a b : tm_len m > 0 ->
   HasType G d i n m (pi_act [a] b) -> HasType G d i n p a ->
@@ -1364,8 +1357,7 @@ Proof.
   induction 1.
   - eapply pres_app; [apply pres_id|apply pres_id|apply conv_refl|].
     intros; eauto using hastype_apply_at.
-  - intros G d i n T M; auto using lc_out.
-  - intros G d i n T M; auto using unbox_out.
+  - intros G d i n T M; eauto using seal_out.
   - apply pres_bind; eauto using pres_id, step_conv, stable_step.
   - apply pres_bind; auto using pres_id, conv_refl, stable_id.
   - apply pres_prod; eauto using pres_id, step_conv, stable_step.
@@ -1373,8 +1365,7 @@ Proof.
   - eapply pres_app; [exact IHstep|apply pres_id|apply conv_refl|eauto using h_app].
   - eapply pres_app; [apply pres_id|exact IHstep|eauto using step_conv|eauto using h_app].
   - apply pres_uop; intros; exfalso; eapply lvl_no_step; eauto.
-  - auto using pres_lc.
-  - auto using pres_unbox.
+  - auto using pres_seal.
 Qed.
 Theorem subject_reduction_step G d i n m T u :
   HasType G d i n m T -> step m u -> HasType G d i n u T.
@@ -1383,6 +1374,12 @@ Proof. intros M E; apply (single_pres _ _ E), M. Qed.
 (** Opening only replaces a variable by a variable. In particular it
     reflects parallel reduction, including the original-redex test. *)
 Definition opening i k := sub_idx (TFVar [] i) k.
+Lemma opening_bvar i k y : opening i k (TBVar [] y) =
+  if y <? k then TBVar [] y else if y =? k then TFVar [] i else TBVar [] (y - 1).
+Proof.
+  unfold opening, sub_idx; simpl; rewrite tconcat_nil; unfold single_sub.
+  destruct (y <? k), (y =? k); reflexivity.
+Qed.
 Lemma opening_bind i k a b : opening i k (bind a b) =
   bind (opening i k a) (opening i (S k) b).
 Proof. unfold opening, bind; rewrite sub_idx_tconcat; reflexivity. Qed.
@@ -1405,26 +1402,25 @@ Definition Preimage i k t h :=
   | Binder a b => exists x y, t = bind x y /\ opening i k x = a /\ opening i (S k) y = b
   | Product a b => exists x y, t = prod1 x y /\ opening i k x = a /\ opening i (S k) y = b
   | Application a b => exists x y, t = TApp [] x y /\ opening i k x = a /\ opening i k y = b
-  | LocalSeal a => t = TLc [] a /\ wf_raw a
-  | TotalSeal a => t = TUnbox [] a /\ wf_raw a
+  | Seal s a => t = TSeal s [] a /\ wf_raw a
   end.
 Lemma opening_view i k t : wf_raw t -> Preimage i k t (view (opening i k t)).
 Proof.
   intros W; generalize (pstep_refl _ W); generalize t at 2; intros u R; destruct R;
     rewrite ?opening_bind, ?opening_prod, ?view_bind, ?view_prod;
     try solve [simpl; eauto using pstep_source].
-  unfold opening; simpl; destruct (y <? k), (y =? k); exact I.
+  rewrite opening_bvar; destruct (y <? k), (y =? k); exact I.
 Qed.
 Lemma opening_peel i k t : wf_raw t ->
   peel1 (opening i k t) = option_map (opening i (S k)) (peel1 t).
 Proof.
   intros W; destruct (peel1 t) eqn:E.
-  - unfold opening; rewrite !sub_idx_eq_subst_idx, (peel_subst _ _ _ W E).
-    simpl; f_equal; rewrite sub_idx_eq_subst_idx; apply subst_idx_ext, up_sub_single_sub.
+  - unfold opening, sub_idx; rewrite (peel_subst _ _ _ W E).
+    simpl; f_equal; apply subst_idx_ext, up_sub_single_sub.
   - clear W; induction t; destruct phi; simpl in E; try discriminate;
       try reflexivity; try exact E.
-    unfold opening; simpl; destruct (y <? k), (y =? k); reflexivity.
-    unfold opening; simpl; unfold mk_pi; destruct (sub_idx _ (S _) t2); try reflexivity; destruct phi; reflexivity.
+    rewrite opening_bvar; destruct (y <? k), (y =? k); reflexivity.
+    unfold opening, sub_idx; simpl; unfold mk_pi; destruct (subst_idx _ t2); try reflexivity; destruct phi; reflexivity.
 Qed.
 
 Lemma lift_parallel i m u : pstep m u -> forall t k, wf_raw t -> opening i k t = m ->
@@ -1450,11 +1446,8 @@ Proof.
     destruct (peel1 r) eqn:Q; [|discriminate]; injection H2 as <-.
     exists (sub_idx s 0 t); rewrite opening_sub; split; [|reflexivity].
     eapply ps_beta; [exact R|exact S'|intros J; rewrite J in H1; contradiction|exact Q].
-  - destruct V as [-> _]; exists (TLc [] l'); auto using ps_lc.
-  - destruct V as [-> _]; exists l'; split; [auto using ps_lc_out|].
-    eauto using opening_closed, pstep_wf_raw, pstep_lc_at.
-  - destruct V as [-> _]; exists (TUnbox [] c'); auto using ps_unbox.
-  - destruct V as [-> _]; exists c'; split; [auto using ps_unbox_out|].
+  - destruct V as [-> _]; exists (TSeal s [] e'); auto using ps_seal.
+  - destruct V as [-> _]; exists e'; split; [auto using ps_seal_out|].
     eauto using opening_closed, pstep_wf_raw, pstep_lc_at.
 Qed.
 Lemma lift_steps i k t u : wf_raw t -> msteps (opening i k t) u ->
@@ -1472,7 +1465,7 @@ Proof.
   revert t; refine (tm_ind_mut
     (fun t => lvl_below i t -> fvar_not_in i t)
     (fun ts => lvl_below_tele i ts -> fvar_not_in_tele i ts)
-    _ _ _ _ _ _ _ _ _ _); intros; simpl in *; fold_all; try tauto.
+    _ _ _ _ _ _ _ _ _); [.. | intros []]; intros; simpl in *; fold_all; try tauto.
   split; [tauto|intros ->; apply (d_lt_irrefl i); tauto].
 Qed.
 Lemma close_typed_image G d i r m T k : HasType G d i r m T -> r <= S k ->
@@ -1525,7 +1518,9 @@ Definition Safe i (active : bool) t :=
   if active then no_fvar_in_lc_seal i t else lvl_below i t.
 Lemma safe_bind i f a b : Safe i f (bind a b) <-> Safe i f a /\ Safe i f b.
 Proof.
-  destruct f; [destruct b; simpl; fold_all; rewrite ?no_fvar_in_lc_seal_tele_fold; tauto|apply bind_lvl].
+  destruct f; [|apply bind_lvl].
+  destruct b; simpl; fold_all; rewrite ?no_fvar_in_lc_seal_tele_fold; try tauto.
+  destruct m; tauto.
 Qed.
 Lemma safe_prod i f a b : Safe i f (prod1 a b) <-> Safe i f a /\ Safe i f b.
 Proof.
@@ -1576,7 +1571,7 @@ Lemma identity_levels G d i n F e j r :
   LevelMap G d i n F e j r (fun t => t).
 Proof.
   intros P Q; constructor.
-  - intros t V; induction V; auto using lw_zero, lw_omega, lw_succ.
+  - intros t V; induction V; auto using lw_lim, lw_succ.
     + destruct (Q _ _ H H0); eauto using lw_bvar.
     + destruct (P _ _ H H0); eauto using lw_fvar.
   - intros X Y [U V]; exists X,Y; split; auto; split.
@@ -1626,11 +1621,11 @@ Lemma bridge_fixed G i A d e k r f t : NoBound A -> Bridge i A d e k r f ->
   LvlWf G e i r t -> opening i k t = t.
 Proof.
   intros N [D I0 K Q] V; induction V; auto.
-  - unfold opening in *; simpl; congruence.
+  - unfold opening, sub_idx in *; simpl; congruence.
   - assert (y < k).
     { destruct f; [specialize (K eq_refl)|specialize (I0 eq_refl); lia].
       assert (y <> k) by (intros ->; apply (N u); congruence); lia. }
-    unfold opening; simpl; now rewrite (proj2 (Nat.ltb_lt _ _) H1).
+    rewrite opening_bvar; now rewrite (proj2 (Nat.ltb_lt _ _) H1).
 Qed.
 Lemma bridge_levels G i A d e k r f : NoBound A -> WfCtx G e i r -> Bridge i A d e k r f ->
   LevelMap (lctx_ext G i A) d (d_shift i 1) k G e i r (fun t => t).
@@ -1723,7 +1718,7 @@ Proof.
     exists (TBVar [] k), A; split; [apply h_bvar; auto; eapply bridge_slot; eauto|].
     destruct (term_scope _ _ _ _ _ _ V) as [R [C _]].
     rewrite (opening_closed _ _ _ R C); split; [|auto using conv_refl, cum_conv].
-    unfold opening; simpl; now rewrite Nat.ltb_irrefl, Nat.eqb_refl.
+    rewrite opening_bvar; now rewrite Nat.ltb_irrefl, Nat.eqb_refl.
   - destruct (level_entry _ _ _ _ W _ _ K) as [X [H [s U]]].
     destruct (dom_scope _ _ _ _ _ _ U) as [R [C _]].
     exists (TFVar [] x),T; rewrite (opening_closed _ _ _ R C); auto using h_fvar, conv_refl, cum_conv.
@@ -1767,7 +1762,7 @@ Proof.
     pose proof (bridge_depth _ _ _ _ _ _ _ K) as L.
   - destruct (bridge_lookup _ _ _ _ _ _ _ K _ _ e) as [U [P Q]].
     exists (TBVar [] y), U; split; [auto using h_bvar|]; rewrite Q; split.
-    + unfold opening; simpl; apply lookup_bound in e; rewrite (wfctx_length _ _ _ _ w) in e.
+    + rewrite opening_bvar; apply lookup_bound in e; rewrite (wfctx_length _ _ _ _ w) in e.
       now rewrite (proj2 (Nat.ltb_lt _ _) e).
     + apply cum_conv, conv_refl, (index_scope _ _ _ _ w _ _ e).
   - eauto using pull_level.
@@ -1800,20 +1795,21 @@ Proof.
   - assert (P : Safe z f m /\ Safe z f p) by (destruct f; simpl in J; tauto).
     eapply pull_app; [exact L|exact Dv|apply (IHHasType1 F z Z h g r f)|
       apply (IHHasType2 F z Z h g r f)]; tauto.
-  - assert (S0 : Safe z false m).
-    { destruct f; simpl in J; [eapply lvl_below_fresh; [apply (hastype_lc_lvl _ _ _ _ _ _ H0)|tauto]|tauto]. }
-    assert (K0 : Bridge z Z [] [] 0 0 false) by (constructor; intros; try discriminate; lia).
-    pose proof (IHHasType2 _ _ _ _ _ _ _ eq_refl eq_refl V (wfctx_base _ _ _ _ W) K0 S0) as M.
-    destruct (pull_fibrant _ _ _ _ _ _ _ (bridge_depth _ _ _ _ _ _ _ K0)
-      (bridge_fix F _ _ _ _ _ _ _ Nv K0) (typed_adm _ _ _ _ _ _ H) M)
-      as [x [U [s [S1 [N [Q C]]]]]].
-    destruct (term_scope _ _ _ _ _ _ N) as [Y [B _]].
-    rewrite (opening_closed _ _ _ Y B) in Q; subst m.
-    destruct (type_scope _ _ _ _ _ _ N) as [Y' B'].
-    rewrite (opening_closed _ _ _ Y' B') in C.
-    exists (TLc [] x), U; rewrite (opening_closed _ _ _ Y' B'); eauto using h_lc, cum_conv.
-  - destruct (type_scope _ _ _ _ _ _ H0) as [Y B].
-    apply pull_same; [eauto using h_unbox|reflexivity|auto using opening_closed].
+  - destruct s; simpl in *.
+    + assert (S0 : Safe z false m).
+      { destruct f; simpl in J; [eapply lvl_below_fresh; [apply (hastype_lc_lvl _ _ _ _ _ _ H0)|tauto]|tauto]. }
+      assert (K0 : Bridge z Z [] [] 0 0 false) by (constructor; intros; try discriminate; lia).
+      pose proof (IHHasType2 _ _ _ _ _ _ _ eq_refl eq_refl V (wfctx_base _ _ _ _ W) K0 S0) as M.
+      destruct (pull_fibrant _ _ _ _ _ _ _ (bridge_depth _ _ _ _ _ _ _ K0)
+        (bridge_fix F _ _ _ _ _ _ _ Nv K0) (typed_adm _ _ _ _ _ _ H) M)
+        as [x [U [s [S1 [N [Q C]]]]]].
+      destruct (term_scope _ _ _ _ _ _ N) as [Y [B _]].
+      rewrite (opening_closed _ _ _ Y B) in Q; subst m.
+      destruct (type_scope _ _ _ _ _ _ N) as [Y' B'].
+      rewrite (opening_closed _ _ _ Y' B') in C.
+      exists (TLc [] x), U; rewrite (opening_closed _ _ _ Y' B'); eauto using h_seal, cum_conv.
+    + destruct (type_scope _ _ _ _ _ _ H0) as [Y B].
+      apply pull_same; [eauto using h_seal|reflexivity|auto using opening_closed].
   - destruct (IHHasType1 _ _ _ _ _ _ _ eq_refl eq_refl V W K J) as [x [U [N [Q C]]]].
     exists x,U; split; [auto|split; auto].
     eapply cumul_trans; [exact C|eapply (map_cumul _ _ _ _ _ _ _ _ _ _ _ R); eauto].
@@ -1847,7 +1843,7 @@ Theorem hastype_open_lvl G i u R B :
   HasType G [TLevelLt [] u] i 1 R B -> LvlLt G [] i 0 (TZero []) u ->
   HasType (lctx_ext G i (TLevelLt [] u)) [] (d_shift i 1) 0 (open_at i R) (open_at i B).
 Proof.
-  intros M U; eapply open_domain; [exact M|eapply dom_at_lvl; [|exact U|apply lw_zero]].
+  intros M U; eapply open_domain; [exact M|eapply dom_at_lvl; [|exact U|exact (lw_lim _ _ _ _ 0)]].
   eauto using wfctx_base, hastype_wfctx.
 Qed.
 Lemma outer_bridge G i A s : HasType G [] i 0 A (TU [] s) -> Bridge i A [] [A] 0 1 true.
@@ -1889,8 +1885,9 @@ Qed.
 Lemma opening_safe i k t : wf_raw t -> lvl_below i t -> Safe i true (opening i k t).
 Proof.
   intros W; revert k; generalize (pstep_refl _ W); generalize t at 2; clear W.
-  intros u R; induction R; intros j L.
-  - unfold opening; simpl; destruct (y <? j), (y =? j); exact I.
+  intros u R; induction R; intros j L;
+    try solve [destruct s; [split; [exact I|apply fvar_not_in_false, below_absent; apply L]|exact I]].
+  - rewrite opening_bvar; destruct (y <? j), (y =? j); exact I.
   - exact I.
   - exact I.
   - simpl in L; split; [exact I|apply IHR; tauto].
@@ -1898,10 +1895,6 @@ Proof.
   - rewrite opening_prod, safe_prod; apply prod1_lvl in L; intuition.
   - simpl in L; split; [exact I|split; [apply IHR1|apply IHR2]; tauto].
   - simpl in L; split; [exact I|split; [apply IHR1|apply IHR2]; tauto].
-  - split; [exact I|apply fvar_not_in_false, below_absent; apply L].
-  - split; [exact I|apply fvar_not_in_false, below_absent; apply L].
-  - exact I.
-  - exact I.
 Qed.
 
 Theorem open_close_typing G i A Q B l :
@@ -1985,7 +1978,7 @@ Lemma levels_par G d i n F j rho : WfCtx G d i n -> LevelSub G F j rho ->
   LevelMap G d i n F (map (subst_lvl_par rho) d) j n (subst_lvl_par rho).
 Proof.
   intros W R V; constructor.
-  - intros k K; induction K; simpl; rewrite ?tconcat_nil; auto using lw_zero, lw_omega, lw_succ.
+  - intros k K; induction K; simpl; rewrite ?tconcat_nil; auto using lw_lim, lw_succ.
     + eapply lw_bvar; [auto|exact (lookup_map _ _ _ rho (proj1 (proj2 R)) H0)].
     + rewrite <- (ren_idx_id (rho x) (fun y => y)) by reflexivity.
       eapply ren_wf; [exact (proj1 (outer_image _ _ _ _ _ _ R H0))|auto|intros y T E; discriminate].
@@ -2028,10 +2021,11 @@ Proof.
   - specialize (IHHasType1 _ _ _ R W); rewrite par_prod in IHHasType1.
     rewrite subst_lvl_par_sub_idx0 by (auto; intros; apply V).
     eapply h_app; [exact IHHasType1|apply IHHasType2; auto].
-  - eapply h_lc; [exact W|apply IHHasType1|apply IHHasType2]; simpl; eauto using wfctx_base.
-  - rewrite (subst_lvl_par_pfree_id T rho) by
-      (try apply (type_scope _ _ _ _ _ _ H0); eauto using hastype_emp_pfree).
-    eauto using h_unbox.
+  - destruct s; simpl in *.
+    + eapply h_seal; [exact W|apply IHHasType1|apply IHHasType2]; simpl; eauto using wfctx_base.
+    + rewrite (subst_lvl_par_pfree_id T rho) by
+        (try apply (type_scope _ _ _ _ _ _ H0); eauto using hastype_emp_pfree).
+      eauto using h_seal.
   - eapply ty_cumul; [apply IHHasType1|eapply cumul_subst_lvl_par|apply IHHasType2]; eauto using hastype_wfctx.
   - apply dom_at_ty; apply IHHasType; auto.
   - pose proof (levels_par _ _ _ _ _ _ _ w R W) as Dv.
@@ -2069,14 +2063,14 @@ Lemma shift_sub G d i n k : WfCtx G d i n -> WfCtx (lctx_shift k G) [] (d_shift 
 Proof.
   intros H W; split; [intro; apply (pstep_source _ _ (ps_fvar _))|split; [intro; exact I|]].
   intros x A E; destruct (level_entry _ _ _ _ H _ _ E) as [L [? [? U]]].
-  unfold shift_var; rewrite <- shift_lvl_eq_subst_lvl_par by apply (dom_scope _ _ _ _ _ _ U).
-  apply h_fvar; auto using shifted_lookup; now apply d_lt_shift_iff.
+  unfold shift_var; rewrite <- ren_lvl_substitution by apply (dom_scope _ _ _ _ _ _ U).
+  apply h_fvar; [auto|now apply d_lt_shift_iff|apply shifted_lookup; auto].
 Qed.
 Lemma shift_stack G d i n k : WfCtx G d i n ->
   map (shift_lvl k) d = map (subst_lvl_par (shift_var k)) d.
 Proof.
   induction 1; simpl; auto.
-  rewrite IHWfCtx, shift_lvl_eq_subst_lvl_par by apply (dom_scope _ _ _ _ _ _ H0); reflexivity.
+  rewrite IHWfCtx; unfold shift_lvl at 1; rewrite ren_lvl_substitution by apply (dom_scope _ _ _ _ _ _ H0); reflexivity.
 Qed.
 Lemma shift_action G d i n m T k :
   HasType G d i n m T -> WfCtx (lctx_shift k G) [] (d_shift i k) 0 ->
@@ -2084,7 +2078,7 @@ Lemma shift_action G d i n m T k :
 Proof.
   intros M W; pose proof (hastype_wfctx _ _ _ _ _ _ M) as H.
   pose proof (shift_sub _ _ _ _ k H W) as R.
-  rewrite (shift_stack _ _ _ _ k H), (shift_lvl_eq_subst_lvl_par k m), (shift_lvl_eq_subst_lvl_par k T).
+  rewrite (shift_stack _ _ _ _ k H); unfold shift_lvl; rewrite !ren_lvl_substitution.
   - exact (Typing_subst_lvl_par _ _ _ _ _ _ _ _ _ M W R).
   - apply (type_scope _ _ _ _ _ _ M).
   - apply (hastype_wf_raw _ _ _ _ _ _ M).
@@ -2094,7 +2088,7 @@ Lemma dom_shift_base G i a s k : WfDomAt G [] i 0 a s ->
   WfDomAt (lctx_shift k G) [] (d_shift i k) 0 (shift_lvl k a) (shift_lvl k s).
 Proof.
   intros A W; pose proof (dom_ctx _ _ _ _ _ _ A) as V.
-  rewrite !shift_lvl_eq_subst_lvl_par.
+  unfold shift_lvl; rewrite !ren_lvl_substitution.
   - exact (dom_par _ _ _ _ _ _ _ _ _ A (shift_sub _ _ _ _ k V W) W).
   - apply (lvl_scope _ _ _ _ _ (dom_wf _ _ _ _ _ _ A)).
   - apply (dom_scope _ _ _ _ _ _ A).
@@ -2119,9 +2113,9 @@ Proof.
   pose proof (shift_sub _ _ _ _ k W V) as R.
   destruct (levels_par _ _ _ _ _ _ _ W R (level_ctx _ _ _ _ W _ _ _ V R)) as [P Q].
   constructor.
-  - intros t T; rewrite shift_lvl_eq_subst_lvl_par by apply (lvl_scope _ _ _ _ _ T); apply P; auto.
+  - intros t T; unfold shift_lvl; rewrite ren_lvl_substitution by apply (lvl_scope _ _ _ _ _ T); apply P; auto.
   - intros X Y M; destruct (Q X Y M) as [A [B [U E]]].
-    exists A,B; split; auto; intros t T; rewrite shift_lvl_eq_subst_lvl_par by apply (lvl_scope _ _ _ _ _ T); apply E; auto.
+    exists A,B; split; auto; intros t T; unfold shift_lvl; rewrite ren_lvl_substitution by apply (lvl_scope _ _ _ _ _ T); apply E; auto.
 Qed.
 Lemma cumul_shift_lvl G d i n k A B : WfCtx G d i n -> Cumul G d i n A B ->
   Cumul (lctx_shift k G) (map (shift_lvl k) d) (d_shift i k) n (shift_lvl k A) (shift_lvl k B).
@@ -2154,6 +2148,7 @@ Proof.
   intros F W; generalize (pstep_refl _ W); generalize t at 2; clear W.
   intros u R; induction R; rewrite ?bind_lvl, ?prod1_lvl, ?par_bind, ?par_prod;
     simpl; intros L; try reflexivity; try (f_equal; tauto).
+  all: try solve [destruct s; simpl in *; f_equal; tauto].
   now rewrite F, tconcat_nil by tauto.
 Qed.
 Lemma trunc_after G d i n : WfCtx G d i n ->
@@ -2212,12 +2207,11 @@ Proof.
       rewrite J in P; rewrite J,K, d_shift_add, Z.add_comm, <- d_shift_add.
       destruct (IHWfCtx _ _ _ E P) as [W M].
       pose proof (dom_par _ _ _ _ _ _ _ _ _ H0 M W) as V.
-      rewrite sub_lvl_eq_subst_lvl_par.
       pose proof (c_lvl _ _ _ _ W V) as W'.
       destruct M as [R [C M]]; split; [exact W'|split; [auto|split; [auto|]]].
       intros y U B; simpl in B; destruct (d_eqb y i) eqn:Y.
       * apply d_eqb_spec in Y; subst; injection B as <-.
-        unfold single_lvl_sub at 2; rewrite J,K; apply h_fvar; [exact W'| |].
+        unfold single_lvl_sub at 1; rewrite J,K; apply h_fvar; [exact W'| |].
         -- unfold d_lt; rewrite d_diff_shift; reflexivity.
         -- simpl; rewrite (proj2 (d_eqb_spec _ _) eq_refl); auto.
       * eapply transport_lvl; [exact (M _ _ B)|exact W'|apply incl_ext].
@@ -2231,9 +2225,7 @@ Theorem hastype_sub_lvl G d i n m T p x a :
 Proof.
   intros M L K P; destruct (sub_environment _ _ _ _ (hastype_wfctx _ _ _ _ _ _ M) _ _ _ K P)
     as [W R].
-  assert (E : map (sub_lvl p x) d = map (subst_lvl_par (single_lvl_sub p x)) d).
-  { apply map_ext; auto using sub_lvl_eq_subst_lvl_par. }
-  rewrite E, !sub_lvl_eq_subst_lvl_par; eauto using Typing_subst_lvl_par.
+  unfold sub_lvl; eauto using Typing_subst_lvl_par.
 Qed.
 
 (** Telescope rules and arbitrary cutoffs. *)
@@ -2310,17 +2302,14 @@ Proof.
 Qed.
 
 Lemma nat_wf G d i n m : LvlWf G d i n (nat_lvl m).
-Proof. induction m; simpl; constructor; auto. Qed.
-Lemma eval_nat F B m : eval_lvl F B (nat_lvl m) = Ord false m.
-Proof. induction m; simpl; [auto|now rewrite IHm]. Qed.
+Proof. apply lim_plus_wf. Qed.
+Lemma eval_nat F B m : eval_lvl F B (nat_lvl m) = Ord 0 m.
+Proof. apply eval_lim_plus. Qed.
 Lemma nat_lt G d i n m p : m < p -> LvlLt G d i n (nat_lvl m) (nat_lvl p).
-Proof. intros; repeat split; auto using nat_wf; intros; rewrite !eval_nat; auto. Qed.
+Proof. intros; repeat split; auto using nat_wf; intros; rewrite !eval_nat; right; auto. Qed.
 Theorem nat_lvl_lt_omega G d i n : WfCtx G d i n ->
   forall m, HasType G d i n (nat_lvl m) (TLevelLt [] (TOmega [])).
-Proof.
-  intros W m; apply h_lvl; auto; repeat split; auto using nat_wf, lw_omega.
-  intros; rewrite eval_nat; exact I.
-Qed.
+Proof. intros W m; apply h_lvl; [exact W|apply (lim_plus_lt_next _ _ _ _ 0 m W)]. Qed.
 Theorem usort_in_usort G d i n : WfCtx G d i n ->
   forall m k, m < k -> HasType G d i n (USort [] m) (USort [] k).
 Proof. intros; apply h_univ; auto using nat_lt. Qed.
@@ -2342,22 +2331,14 @@ Proof.
     (hastype_sub_idx _ _ _ _ _ _ _ _ P B) (h_app _ _ _ _ _ _ _ _ N P)) as M.
   simpl in M; now rewrite app_nil_r in M.
 Qed.
-Lemma ty_lc G d i n phi l m T : HasType G [] i 0 T (TU [] l) ->
-  HasType G [] i 0 m T -> WfTele G d i n phi ->
-  HasType G d i n (TLc phi m) (pi_act phi T).
+Lemma ty_seal G d i n s phi l m T :
+  HasType (fst (seal_env s G i)) [] (snd (seal_env s G i)) 0 T (TU [] l) ->
+  HasType (fst (seal_env s G i)) [] (snd (seal_env s G i)) 0 m T -> WfTele G d i n phi ->
+  HasType G d i n (TSeal s phi m) (pi_act phi T).
 Proof.
-  intros U N W; pose proof (tele_ctx _ _ _ _ _ W) as V.
-  pose proof (hastype_tconcat _ _ _ _ _ _ _ _ W (weaken_closed _ _ _ _ _ _ V U)
-    (h_lc _ _ _ _ _ _ _ V U N)) as M.
-  simpl in M; now rewrite app_nil_r in M.
-Qed.
-Lemma ty_unbox G d i n phi l m T : HasType lctx_emp [] d0 0 T (TU [] l) ->
-  HasType lctx_emp [] d0 0 m T -> WfTele G d i n phi ->
-  HasType G d i n (TUnbox phi m) (pi_act phi T).
-Proof.
-  intros U N W; pose proof (tele_ctx _ _ _ _ _ W) as V.
-  pose proof (hastype_tconcat _ _ _ _ _ _ _ _ W (unbox_in _ _ _ _ _ _ V U)
-    (h_unbox _ _ _ _ _ _ _ V U N)) as M.
+  intros U N W; specialize (tele_ctx _ _ _ _ _ W) as V.
+  specialize (hastype_tconcat _ _ _ _ _ _ _ _ W (seal_payload s _ _ _ _ _ _ V U)
+    (h_seal _ _ _ _ s _ _ _ V U N)) as M.
   simpl in M; now rewrite app_nil_r in M.
 Qed.
 Lemma insert_base G d i n xi : WfTele G d i n xi ->
@@ -2380,7 +2361,7 @@ Proof.
   revert d e n r k; induction phi; intros d e n r k W R V; simpl in *.
   - now rewrite Nat.add_0_r.
   - rewrite Nat.add_succ_r in V |- *; destruct (tele_first _ _ _ _ _ _ V) as [s A].
-    rewrite lift_idx_eq_ren_idx, <- (Nat.add_succ_r (length phi) k).
+    rewrite (ren_idx_tele_ext _ _ _ (up_ren_lift_ren m k)), <- (Nat.add_succ_r (length phi) k).
     apply (IHphi _ _ (S n) (S r)); auto.
     + exact (extend _ _ _ _ _ _ (dom_ren_idx _ _ _ _ _ _ _ _ _ A W R)).
     + intros y T E; rewrite <- up_ren_lift_ren, <- (ren_idx_ext _ _ _ (up_ren_lift_ren m k)).
@@ -2394,7 +2375,7 @@ Theorem hastype_weaken_idx_tele G d i n xi phi u T :
 Proof.
   intros X M; destruct (insert_under _ _ _ _ _ _ _ _ _ (tele_ctx _ _ _ _ _ X)
     (insert_base _ _ _ _ _ X) (hastype_wfctx _ _ _ _ _ _ M)) as [W R].
-  rewrite Nat.add_0_r in R; rewrite !lift_idx_eq_ren_idx; eauto using Typing_ren_idx.
+  rewrite Nat.add_0_r in R; unfold lift_idx; eauto using Typing_ren_idx.
 Qed.
 
 Lemma substitute_under G d e i n r p k phi : WfCtx G e i r -> SubCtx G d i e r (single_sub p k) ->
@@ -2406,7 +2387,7 @@ Proof.
   revert d e n r k; induction phi; intros d e n r k W R V; simpl in *.
   - now rewrite Nat.add_0_r.
   - rewrite Nat.add_succ_r in V |- *; destruct (tele_first _ _ _ _ _ _ V) as [s A].
-    rewrite sub_idx_eq_subst_idx, <- (Nat.add_succ_r (length phi) k).
+    rewrite (subst_idx_tele_ext _ _ _ (up_sub_single_sub p k)), <- (Nat.add_succ_r (length phi) k).
     pose proof (dom_subst_idx _ _ _ _ _ _ _ _ _ A W R) as B.
     apply (IHphi _ _ (S n) (S r)); auto.
     + exact (extend _ _ _ _ _ _ B).
@@ -2428,7 +2409,7 @@ Proof.
     apply sub_ctx; [intros y; rewrite single_sub_zero; auto|].
     intros y B L; rewrite single_sub_zero, (subst_idx_ext _ _ _ (single_sub_zero p)); auto. }
   destruct (substitute_under _ _ _ _ _ _ _ _ _ W R (hastype_wfctx _ _ _ _ _ _ M)) as [V K].
-  rewrite Nat.add_0_r in K; rewrite !sub_idx_eq_subst_idx; eauto using Typing_subst_idx.
+  rewrite Nat.add_0_r in K; unfold sub_idx; eauto using Typing_subst_idx.
 Qed.
 
 (** Finite-domain versions of the morphism theorems. Arbitrary values
@@ -2495,6 +2476,7 @@ Proof.
     try reflexivity; try solve [f_equal; eauto].
   - eapply level_outer_support; [exact (proj1 l)|auto].
   - f_equal; eapply level_outer_support; [exact (proj1 l0)|auto].
+  - destruct s; simpl in *; f_equal; auto.
   - auto.
   - auto.
   - f_equal; eapply level_outer_support; [exact (proj1 (proj2 l))|auto].
@@ -2593,32 +2575,35 @@ Inductive DefEq : lctx -> ictx -> D -> nat -> tm -> tm -> tm -> Prop :=
     DefEq G d i n m m' (prod1 a b) -> DefEq G d i n p p' a ->
     HasType G d i n (TApp [] m' p') (sub_idx p 0 b) ->
     DefEq G d i n (TApp [] m p) (TApp [] m' p') (sub_idx p 0 b)
-| eq_lc G d i n m m' T k : WfCtx G d i n -> HasType G [] i 0 T (TU [] k) ->
-    DefEq G [] i 0 m m' T ->
-    DefEq G d i n (TLc [] m) (TLc [] m') T
-| eq_unbox G d i n m m' T k : WfCtx G d i n -> HasType lctx_emp [] d0 0 T (TU [] k) ->
-    DefEq lctx_emp [] d0 0 m m' T ->
-    DefEq G d i n (TUnbox [] m) (TUnbox [] m') T.
+| eq_seal G d i n s m m' T k : WfCtx G d i n ->
+    HasType (fst (seal_env s G i)) [] (snd (seal_env s G i)) 0 T (TU [] k) ->
+    DefEq (fst (seal_env s G i)) [] (snd (seal_env s G i)) 0 m m' T ->
+    DefEq G d i n (TSeal s [] m) (TSeal s [] m') T.
 
 Theorem defeq_typed G d i n m u T : DefEq G d i n m u T ->
   HasType G d i n m T /\ HasType G d i n u T.
 Proof.
   induction 1; intuition eauto using ty_cumul, subject_reduction_step, hastype_eta,
-    h_bind, h_prod, h_app, h_lc, h_unbox.
+    h_bind, h_prod, h_app, h_seal.
 Qed.
 Theorem defeq_beta G d i n phi m p a b : WfTele G d i n phi ->
   HasType G (tele_ext d phi) i (n + length phi) m (pi_act [a] b) ->
   HasType G (tele_ext d phi) i (n + length phi) p a -> tm_len m > 0 ->
   DefEq G d i n (TApp phi m p) (tconcat phi (apply_at m p)) (pi_act phi (sub_idx p 0 b)).
 Proof. eauto using eq_compute, ty_app, step_beta. Qed.
+Theorem defeq_seal_epsilon G d i n s phi l m T :
+  HasType (fst (seal_env s G i)) [] (snd (seal_env s G i)) 0 T (TU [] l) ->
+  HasType (fst (seal_env s G i)) [] (snd (seal_env s G i)) 0 m T -> WfTele G d i n phi ->
+  DefEq G d i n (TSeal s phi m) (tconcat phi m) (pi_act phi T).
+Proof. eauto using eq_compute, ty_seal, step_seal_out. Qed.
 Theorem defeq_lc_epsilon G d i n phi l m T :
   HasType G [] i 0 T (TU [] l) -> HasType G [] i 0 m T -> WfTele G d i n phi ->
   DefEq G d i n (TLc phi m) (tconcat phi m) (pi_act phi T).
-Proof. eauto using eq_compute, ty_lc, step_lc_out. Qed.
+Proof. exact (defeq_seal_epsilon G d i n SLocal phi l m T). Qed.
 Theorem defeq_unbox_epsilon G d i n phi l m T :
   HasType lctx_emp [] d0 0 T (TU [] l) -> HasType lctx_emp [] d0 0 m T -> WfTele G d i n phi ->
   DefEq G d i n (TUnbox phi m) (tconcat phi m) (pi_act phi T).
-Proof. eauto using eq_compute, ty_unbox, step_unbox_out. Qed.
+Proof. exact (defeq_seal_epsilon G d i n STotal phi l m T). Qed.
 Theorem defeq_eta_zero G i m a b : HasType G [] i 0 m (pi_act [a] b) ->
   DefEq G [] i 0 (TApp [a] m (TBVar [] 0)) m (pi_act [a] b).
 Proof.
@@ -2684,12 +2669,12 @@ Theorem I_poly_typed G i : WfCtx G [] i 0 ->
   HasType G [] i 0 I_poly (TPi [] (USort [] 0) [TBVar [] 0] (TBVar [] 1)).
 Proof.
 Proof.
-  intros W; apply (proj1 (proj2 (identity_family _ _ _ _ _ _ W (lvl_lt_succ _ _ _ _ _ (lw_zero _ _ _ _))))).
+  intros W; apply (proj1 (proj2 (identity_family _ _ _ _ _ _ W (lvl_lt_succ _ _ _ _ _ (lw_lim _ _ _ _ 0))))).
 Qed.
 Theorem Endo_typed G d i n : WfCtx G d i n ->
   HasType G d i n Endo (pi_act [USort [] 0] (USort [] 0)).
 Proof.
-  intros W; apply (proj2 (proj2 (identity_family _ _ _ _ _ _ W (lvl_lt_succ _ _ _ _ _ (lw_zero _ _ _ _))))).
+  intros W; apply (proj2 (proj2 (identity_family _ _ _ _ _ _ W (lvl_lt_succ _ _ _ _ _ (lw_lim _ _ _ _ 0))))).
 Qed.
 Theorem Endo_twice G i x : WfCtx G [] i 0 -> d_lt x i -> lookup_lvl G x = Some (USort [] 0) ->
   let X := TFVar [] x in let F := TPi [] X [] X in
@@ -2728,6 +2713,33 @@ Theorem I_poly_omega_typed G d i n : WfCtx G d i n ->
   HasType G d i n (Id_poly_ty (TOmega [])) (TU [] (TOmega [])) /\
   HasType G d i n (I_poly_bounded (TOmega [])) (Id_poly_ty (TOmega [])).
 Proof. intros; apply bounded_identity; auto using lvl_zero_omega. Qed.
+
+(** The same three applications work for any pair of levels 0 < k < u. *)
+Lemma bounded_self_app G i k u : WfCtx G [] i 0 ->
+  LvlLt G [] i 0 (TZero []) k -> LvlLt G [] i 0 k u ->
+  HasType G [] i 0 (apply_at (apply_at (apply_at (I_poly_bounded u) k)
+    (Id_poly_ty k)) (I_poly_bounded k)) (Id_poly_ty k).
+Proof.
+  intros W K L.
+  destruct (bounded_identity _ _ _ _ _ W K) as [T P].
+  specialize (I_poly_bounded_typed _ _ _ _ _ W (lvl_lt_trans _ _ _ _ _ _ _ K L)) as M.
+  set (m := I_poly_bounded u).
+  set (A := Id_poly_ty k) in *.
+  specialize (hastype_apply_at G [] i 0 m k (TLevelLt [] u) (identity_ty (TBVar [] 0))
+    (Nat.lt_0_succ 2) M (h_lvl _ _ _ _ _ _ W L)) as U.
+  rewrite sub_idx_0 in U; change (HasType G [] i 0 (apply_at m k) (identity_ty (tconcat [] k))) in U.
+  rewrite tconcat_nil in U.
+  specialize (hastype_apply_at G [] i 0 (apply_at m k) A (TU [] k)
+    endo_body (Nat.lt_0_succ 1) U T) as V.
+  unfold endo_body in V; rewrite sub_idx_0, subst_prod in V.
+  cbn [subst_idx upn_sub up_sub head_sub length] in V.
+  rewrite !tconcat_nil, <- lift_one in V.
+  specialize (hastype_apply_at G [] i 0 (apply_at (apply_at m k) A)
+    (I_poly_bounded k) A (lift_idx 1 0 A) (Nat.lt_0_succ 0) V P) as R.
+  rewrite sub_idx_lift_cancel in R by apply (hastype_wf_raw _ _ _ _ _ _ T).
+  exact R.
+Qed.
+
 Theorem I_poly_self_app G i : WfCtx G [] i 0 ->
   apply_at (apply_at (apply_at (I_poly_bounded (nat_lvl 2)) (nat_lvl 1))
     (Id_poly_ty (nat_lvl 1))) (I_poly_bounded (nat_lvl 1)) = I_poly_bounded (nat_lvl 1) /\
@@ -2735,15 +2747,17 @@ Theorem I_poly_self_app G i : WfCtx G [] i 0 ->
     (Id_poly_ty (nat_lvl 1))) (I_poly_bounded (nat_lvl 1))) (Id_poly_ty (nat_lvl 1)).
 Proof.
   intros W; split; [reflexivity|].
-  pose proof (I_poly_bounded_typed _ _ _ _ _ W (nat_lt _ _ _ _ 0 2 (Nat.lt_0_succ 1))) as M.
-  destruct (bounded_identity _ _ _ _ _ W (nat_lt _ _ _ _ 0 1 (Nat.lt_0_succ 0))) as [T P].
-  pose proof (h_lvl _ _ _ _ _ _ W (nat_lt _ _ _ _ 1 2 (Nat.lt_succ_diag_r 1))) as L.
-  set (m := I_poly_bounded (nat_lvl 2)).
-  set (p := I_poly_bounded (nat_lvl 1)).
-  set (A := Id_poly_ty (nat_lvl 1)).
-  pose proof (hastype_apply_at G [] i 0 m (nat_lvl 1) (TLevelLt [] (nat_lvl 2))
-    (identity_ty (TBVar [] 0)) (Nat.lt_0_succ 2) M L) as U.
-  pose proof (hastype_apply_at G [] i 0 (apply_at m (nat_lvl 1)) A (TU [] (nat_lvl 1))
-    endo_body (Nat.lt_0_succ 1) U T) as V.
-  exact (hastype_apply_at G [] i 0 (apply_at (apply_at m (nat_lvl 1)) A) p A A (Nat.lt_0_succ 0) V P).
+  exact (bounded_self_app G i (nat_lvl 1) (nat_lvl 2) W
+    (nat_lt _ _ _ _ 0 1 (Nat.lt_0_succ 0)) (nat_lt _ _ _ _ 1 2 (Nat.lt_succ_diag_r 1))).
+Qed.
+
+Theorem I_poly_omega_self_app G i : WfCtx G [] i 0 ->
+  apply_at (apply_at (apply_at (I_poly_bounded (TLim [] 2)) (TOmega []))
+    (Id_poly_ty (TOmega []))) (I_poly_bounded (TOmega [])) = I_poly_bounded (TOmega []) /\
+  HasType G [] i 0 (apply_at (apply_at (apply_at (I_poly_bounded (TLim [] 2)) (TOmega []))
+    (Id_poly_ty (TOmega []))) (I_poly_bounded (TOmega []))) (Id_poly_ty (TOmega [])).
+Proof.
+  intros W; split; [reflexivity|].
+  apply bounded_self_app; [exact W|apply lvl_zero_omega|].
+  apply lim_lt_lim; [exact W|apply Nat.lt_succ_diag_r].
 Qed.

@@ -9,9 +9,16 @@ Import ListNotations.
       outer free parameters [TFVar phi x] (level axis [D]).
     - Non-empty domain encoding [TPi phi a psi b] representing [^\Phi(\Pi^{a :: \Psi} B)],
       so the domain list [a :: psi] cannot be empty.
-    - 2-stage O(1) traversal-skipping seals [TLc phi l] and [TUnbox phi c]. *)
+    - Both seals skip index traversal. Only [STotal] skips level traversal. *)
 
-Inductive base_lvl : Type := LZero | LOmega.
+Inductive seal_mode : Type := SLocal | STotal.
+
+Definition seal_mode_eqb (m1 m2 : seal_mode) : bool :=
+  match m1, m2 with SLocal, SLocal | STotal, STotal => true | _, _ => false end.
+
+Lemma seal_mode_eqb_eq s s' : seal_mode_eqb s s' = true -> s = s'.
+Proof. destruct s, s'; simpl; congruence. Qed.
+
 Inductive uop : Type := USucc | UUniv | ULevelLt.
 
 Unset Elimination Schemes.
@@ -19,24 +26,27 @@ Inductive tm : Type :=
 | TBVar  (phi : list tm) (y : nat)
 | TFVar  (phi : list tm) (x : D)
 | TApp   (phi : list tm) (m p : tm)
-| TLvl   (phi : list tm) (b : base_lvl)
+| TLvl   (phi : list tm) (tier : nat)
 | TUOp   (phi : list tm) (op : uop) (k : tm)
 | TPi    (phi : list tm) (a : tm) (psi : list tm) (b : tm)
-| TLc    (phi : list tm) (l : tm)
-| TUnbox (phi : list tm) (c : tm).
+| TSeal  (m : seal_mode) (phi : list tm) (e : tm).
 Set Elimination Schemes.
 
-Notation TZero phi := (TLvl phi LZero).
-Notation TOmega phi := (TLvl phi LOmega).
+Notation TLc phi l := (TSeal SLocal phi l).
+Notation TUnbox phi c := (TSeal STotal phi c).
+Notation TLim phi t := (TLvl phi t).
+Notation TZero phi := (TLvl phi 0).
+Notation TOmega phi := (TLvl phi 1).
 Notation TSucc phi k := (TUOp phi USucc k).
 Notation TU phi k := (TUOp phi UUniv k).
 Notation TLevelLt phi k := (TUOp phi ULevelLt k).
 
-Fixpoint nat_lvl (n : nat) : tm :=
-  match n with 0 => TZero [] | S m => TSucc [] (nat_lvl m) end.
-Fixpoint omega_plus (n : nat) : tm :=
-  match n with 0 => TOmega [] | S m => TSucc [] (omega_plus m) end.
-Definition USort (phi : list tm) (n : nat) := TU phi (nat_lvl n).
+Fixpoint lim_plus (t n : nat) : tm :=
+  match n with 0 => TLim [] t | S m => TSucc [] (lim_plus t m) end.
+
+Definition nat_lvl (n : nat) : tm := lim_plus 0 n.
+Definition omega_plus (n : nat) : tm := lim_plus 1 n.
+Definition USort (phi : list tm) (n : nat) : tm := TU phi (nat_lvl n).
 
 Fixpoint tm_ind_mut
   (P : tm -> Prop)
@@ -51,11 +61,10 @@ Fixpoint tm_ind_mut
   (HUOp   : forall phi op t, Plist phi -> P t -> P (TUOp phi op t))
   (HPi    : forall phi a psi b,
     Plist phi -> P a -> Plist psi -> P b -> P (TPi phi a psi b))
-  (HLc    : forall phi l, Plist phi -> P l -> P (TLc phi l))
-  (HUnbox : forall phi c, Plist phi -> P c -> P (TUnbox phi c))
+  (HSeal  : forall m phi e, Plist phi -> P e -> P (TSeal m phi e))
 
   (t : tm) : P t :=
-    let rec := tm_ind_mut P Plist Hnil Hcons HBVar HFVar HApp HLvl HUOp HPi HLc HUnbox in
+    let rec := tm_ind_mut P Plist Hnil Hcons HBVar HFVar HApp HLvl HUOp HPi HSeal in
     let fix go_list (ts : list tm) : Plist ts :=
       match ts with
       | [] => Hnil
@@ -69,10 +78,8 @@ Fixpoint tm_ind_mut
     | TLvl phi l        => HLvl phi l (go_list phi)
     | TUOp phi op u     => HUOp phi op u (go_list phi) (rec u)
     | TPi phi a psi b   => HPi phi a psi b (go_list phi) (rec a) (go_list psi) (rec b)
-    | TLc phi l         => HLc phi l (go_list phi) (rec l)
-    | TUnbox phi c      => HUnbox phi c (go_list phi) (rec c)
+    | TSeal m phi e     => HSeal m phi e (go_list phi) (rec e)
     end.
-
 
 Definition tm_ind (P : tm -> Prop)
   (HBVar  : forall phi y, Forall P phi -> P (TBVar phi y))
@@ -81,13 +88,12 @@ Definition tm_ind (P : tm -> Prop)
   (HLvl   : forall phi l, Forall P phi -> P (TLvl phi l))
   (HUOp   : forall phi op t, Forall P phi -> P t -> P (TUOp phi op t))
   (HPi    : forall phi a psi b, Forall P phi -> P a -> Forall P psi -> P b -> P (TPi phi a psi b))
-  (HLc    : forall phi l, Forall P phi -> P l -> P (TLc phi l))
-  (HUnbox : forall phi c, Forall P phi -> P c -> P (TUnbox phi c))
+  (HSeal  : forall m phi e, Forall P phi -> P e -> P (TSeal m phi e))
   (t : tm) : P t :=
   tm_ind_mut P (Forall P)
     (Forall_nil P)
     (fun u us Hu Hus => Forall_cons u Hu Hus)
-    HBVar HFVar HApp HLvl HUOp HPi HLc HUnbox t.
+    HBVar HFVar HApp HLvl HUOp HPi HSeal t.
 
 (** ** Binder length, concatenation [\odot], and normalized [\Pi] constructor *)
 
@@ -99,8 +105,7 @@ Fixpoint tm_len (t : tm) : nat :=
   | TLvl phi _      => length phi
   | TUOp phi _ _     => length phi
   | TPi phi _ _ _   => length phi
-  | TLc phi l       => length phi + tm_len l
-  | TUnbox phi c    => length phi + tm_len c
+  | TSeal _ phi e   => length phi + tm_len e
   end.
 
 Definition tconcat (phi : list tm) (t : tm) : tm :=
@@ -111,8 +116,7 @@ Definition tconcat (phi : list tm) (t : tm) : tm :=
   | TLvl psi l        => TLvl (phi ++ psi) l
   | TUOp psi op u      => TUOp (phi ++ psi) op u
   | TPi psi a xi b    => TPi (phi ++ psi) a xi b
-  | TLc psi l         => TLc (phi ++ psi) l
-  | TUnbox psi c      => TUnbox (phi ++ psi) c
+  | TSeal m psi e     => TSeal m (phi ++ psi) e
   end.
 
 Definition mk_pi (phi psi : list tm) (b : tm) : tm :=
@@ -148,10 +152,8 @@ Fixpoint peel1 (m : tm) : option tm :=
   | TLvl (_ :: psi) l        => Some (TLvl psi l)
   | TUOp (_ :: psi) op u     => Some (TUOp psi op u)
   | TPi   (_ :: psi) a xi b  => Some (TPi psi a xi b)
-  | TLc    (_ :: psi) l      => Some (TLc psi l)
-  | TUnbox (_ :: psi) c      => Some (TUnbox psi c)
-  | TLc    [] l              => peel1 l
-  | TUnbox [] c              => peel1 c
+  | TSeal s phi e =>
+      match phi with [] => peel1 e | _ :: psi => Some (TSeal s psi e) end
   | _                        => None
   end.
 
@@ -236,7 +238,6 @@ Proof.
     try (destruct phi; simpl; split;
          [intros [? Hx]; discriminate | lia | intros _; lia | intros _; eexists; reflexivity]).
   - destruct phi; simpl; [exact IHm | split; [intros _; lia | intros _; eexists; reflexivity]].
-  - destruct phi; simpl; [exact IHm | split; [intros _; lia | intros _; eexists; reflexivity]].
 Qed.
 
 (** ** Flattened [\Pi] normal-form invariant [norm_pi] *)
@@ -266,10 +267,9 @@ Fixpoint norm_pi (t : tm) : Prop :=
   | TFVar phi _       => go phi
   | TApp phi m p      => go phi /\ norm_pi m /\ norm_pi p
   | TLvl phi _        => go phi
-  | TUOp phi _ u       => go phi /\ norm_pi u
+  | TUOp phi _ u     => go phi /\ norm_pi u
   | TPi phi a psi b   => go phi /\ norm_pi a /\ go psi /\ norm_pi b /\ not_pure_pi b
-  | TLc phi l         => go phi /\ norm_pi l
-  | TUnbox phi c      => go phi /\ norm_pi c
+  | TSeal _ phi e     => go phi /\ norm_pi e
   end.
 
 Fixpoint norm_pi_tele (ts : list tm) : Prop :=
@@ -322,14 +322,16 @@ Fixpoint pfree (t : tm) : Prop :=
   | TFVar _ _         => False
   | TApp phi m p      => go phi /\ pfree m /\ pfree p
   | TLvl phi _        => go phi
-  | TUOp phi _ u       => go phi /\ pfree u
+  | TUOp phi _ u     => go phi /\ pfree u
   | TPi phi a psi b   => go phi /\ pfree a /\ go psi /\ pfree b
-  | TLc phi l         => go phi /\ pfree l
-  | TUnbox phi c      => go phi /\ pfree c
+  | TSeal _ phi e     => go phi /\ pfree e
   end.
 
 Fixpoint pfree_tele (ts : list tm) : Prop :=
   match ts with [] => True | u :: us => pfree u /\ pfree_tele us end.
+
+Definition seal_scope (m : seal_mode) (e : tm) : Prop :=
+  match m with SLocal => True | STotal => pfree e end.
 
 Fixpoint lc_at (n : nat) (t : tm) : Prop :=
   let fix go (k : nat) (ts : list tm) : Prop :=
@@ -344,8 +346,7 @@ Fixpoint lc_at (n : nat) (t : tm) : Prop :=
   | TPi phi a psi b =>
       let n1 := length phi + n in
       go n phi /\ lc_at n1 a /\ go (S n1) psi /\ lc_at (S (length psi + n1)) b
-  | TLc phi l       => go n phi /\ lc_at 0 l
-  | TUnbox phi c    => go n phi /\ lc_at 0 c /\ pfree c
+  | TSeal m phi e   => go n phi /\ lc_at 0 e /\ seal_scope m e
   end.
 
 Fixpoint lc_at_tele (n : nat) (ts : list tm) : Prop :=
@@ -360,10 +361,9 @@ Fixpoint lvl_below (i : D) (t : tm) : Prop :=
   | TFVar phi x       => go phi /\ d_lt x i
   | TApp phi m p      => go phi /\ lvl_below i m /\ lvl_below i p
   | TLvl phi _        => go phi
-  | TUOp phi _ u       => go phi /\ lvl_below i u
+  | TUOp phi _ u     => go phi /\ lvl_below i u
   | TPi phi a psi b   => go phi /\ lvl_below i a /\ go psi /\ lvl_below i b
-  | TLc phi l         => go phi /\ lvl_below i l
-  | TUnbox phi c      => go phi /\ pfree c
+  | TSeal m phi e     => go phi /\ match m with SLocal => lvl_below i e | STotal => pfree e end
   end.
 
 Fixpoint lvl_below_tele (i : D) (ts : list tm) : Prop :=
@@ -378,10 +378,9 @@ Fixpoint fvar_not_in (i : D) (t : tm) : Prop :=
   | TFVar phi x       => go phi /\ x <> i
   | TApp phi m p      => go phi /\ fvar_not_in i m /\ fvar_not_in i p
   | TLvl phi _        => go phi
-  | TUOp phi _ u       => go phi /\ fvar_not_in i u
+  | TUOp phi _ u     => go phi /\ fvar_not_in i u
   | TPi phi a psi b   => go phi /\ fvar_not_in i a /\ go psi /\ fvar_not_in i b
-  | TLc phi l         => go phi /\ fvar_not_in i l
-  | TUnbox phi c      => go phi /\ pfree c
+  | TSeal m phi e     => go phi /\ match m with SLocal => fvar_not_in i e | STotal => pfree e end
   end.
 
 Fixpoint fvar_not_in_tele (i : D) (ts : list tm) : Prop :=
@@ -401,130 +400,157 @@ Proof.
   intros i ts; induction ts as [|u us IH]; simpl; [reflexivity | f_equal; exact IH].
 Qed.
 
-(** ** Orthogonal Shifts and Lifts: [lift_idx], [shift_lvl], [lift_lvl] *)
+(** ** Parallel operations and their single-coordinate instances *)
 
-Fixpoint lift_idx (m c : nat) (t : tm) : tm :=
-  let fix go (c0 : nat) (ts : list tm) : list tm :=
+Definition up_ren (xi : nat -> nat) (y : nat) : nat :=
+  match y with
+  | 0 => 0
+  | S y' => S (xi y')
+  end.
+
+Fixpoint upn_ren (n : nat) (xi : nat -> nat) : nat -> nat :=
+  match n with
+  | 0 => xi
+  | S n' => upn_ren n' (up_ren xi)
+  end.
+
+Fixpoint ren_idx (xi : nat -> nat) (t : tm) : tm :=
+  let fix go (f : nat -> nat) (ts : list tm) : list tm :=
     match ts with
     | [] => []
-    | u :: us => lift_idx m c0 u :: go (S c0) us
+    | u :: us => ren_idx f u :: go (up_ren f) us
     end
   in
   match t with
   | TBVar theta y =>
-      let th' := go c theta in
-      if Nat.ltb y (length theta + c) then TBVar th' y else TBVar th' (y + m)
+      TBVar (go xi theta) (upn_ren (length theta) xi y)
   | TFVar theta x =>
-      TFVar (go c theta) x
-  | TApp theta n p =>
-      TApp (go c theta) (lift_idx m (length theta + c) n) (lift_idx m (length theta + c) p)
+      TFVar (go xi theta) x
+  | TApp theta m p =>
+      let xi1 := upn_ren (length theta) xi in
+      TApp (go xi theta) (ren_idx xi1 m) (ren_idx xi1 p)
   | TLvl theta l =>
-      TLvl (go c theta) l
-  | TUOp theta op u => TUOp (go c theta) op (lift_idx m (length theta + c) u)
+      TLvl (go xi theta) l
+  | TUOp theta op u => TUOp (go xi theta) op (ren_idx (upn_ren (length theta) xi) u)
   | TPi theta a psi b =>
-      let c1 := length theta + c in
-      TPi (go c theta) (lift_idx m c1 a) (go (S c1) psi) (lift_idx m (S (length psi + c1)) b)
-  | TLc theta l =>
-      TLc (go c theta) l
-  | TUnbox theta u =>
-      TUnbox (go c theta) u
+      let xi1 := upn_ren (length theta) xi in
+      let xi2 := up_ren xi1 in
+      TPi (go xi theta) (ren_idx xi1 a) (go xi2 psi) (ren_idx (upn_ren (length psi) xi2) b)
+  | TSeal m theta e => TSeal m (go xi theta) e
   end.
 
-Fixpoint lift_idx_tele (m c : nat) (ts : list tm) : list tm :=
+Fixpoint ren_idx_tele (xi : nat -> nat) (ts : list tm) : list tm :=
   match ts with
   | [] => []
-  | u :: us => lift_idx m c u :: lift_idx_tele m (S c) us
+  | u :: us => ren_idx xi u :: ren_idx_tele (up_ren xi) us
   end.
 
-Fixpoint shift_lvl (k : Z) (t : tm) : tm :=
-  let fix go (ts : list tm) : list tm :=
+Definition up_sub (sigma : nat -> tm) (y : nat) : tm :=
+  match y with
+  | 0 => TBVar [] 0
+  | S y' => ren_idx S (sigma y')
+  end.
+
+Fixpoint upn_sub (n : nat) (sigma : nat -> tm) : nat -> tm :=
+  match n with
+  | 0 => sigma
+  | S n' => upn_sub n' (up_sub sigma)
+  end.
+
+Fixpoint subst_idx (sigma : nat -> tm) (t : tm) : tm :=
+  let fix go (s : nat -> tm) (ts : list tm) : list tm :=
     match ts with
     | [] => []
-    | u :: us => shift_lvl k u :: go us
+    | u :: us => subst_idx s u :: go (up_sub s) us
     end
   in
+  match t with
+  | TBVar theta y =>
+      tconcat (go sigma theta) (upn_sub (length theta) sigma y)
+  | TFVar theta x =>
+      TFVar (go sigma theta) x
+  | TApp theta m p =>
+      let s1 := upn_sub (length theta) sigma in
+      TApp (go sigma theta) (subst_idx s1 m) (subst_idx s1 p)
+  | TLvl theta l =>
+      TLvl (go sigma theta) l
+  | TUOp theta op u => TUOp (go sigma theta) op (subst_idx (upn_sub (length theta) sigma) u)
+  | TPi theta a psi b =>
+      let s1 := upn_sub (length theta) sigma in
+      let s2 := up_sub s1 in
+      mk_pi (go sigma theta)
+            (subst_idx s1 a :: go s2 psi)
+            (subst_idx (upn_sub (length psi) s2) b)
+  | TSeal m theta e => TSeal m (go sigma theta) e
+  end.
+
+Fixpoint subst_idx_tele (sigma : nat -> tm) (ts : list tm) : list tm :=
+  match ts with
+  | [] => []
+  | u :: us => subst_idx sigma u :: subst_idx_tele (up_sub sigma) us
+  end.
+
+Fixpoint subst_lvl_par (rho : D -> tm) (q : tm) : tm :=
+  let go := map (subst_lvl_par rho) in
+  match q with
+  | TBVar theta y => TBVar (go theta) y
+  | TFVar theta x => tconcat (go theta) (rho x)
+  | TApp theta m p => TApp (go theta) (subst_lvl_par rho m) (subst_lvl_par rho p)
+  | TLvl theta l => TLvl (go theta) l
+  | TUOp theta op u => TUOp (go theta) op (subst_lvl_par rho u)
+  | TPi theta a psi b =>
+      mk_pi (go theta) (subst_lvl_par rho a :: go psi) (subst_lvl_par rho b)
+  | TSeal m theta e =>
+      TSeal m (go theta) (match m with SLocal => subst_lvl_par rho e | STotal => e end)
+  end.
+
+Definition subst_lvl_par_tele rho := map (subst_lvl_par rho).
+
+(** Renaming preserves the shape of raw products. Level substitution
+    uses [mk_pi] because a replacement may expose another product. *)
+Fixpoint ren_lvl (g : D -> D) (t : tm) : tm :=
+  let go := map (ren_lvl g) in
   match t with
   | TBVar phi y       => TBVar (go phi) y
-  | TFVar phi x       => TFVar (go phi) (d_shift x k)
-  | TApp phi m p      => TApp (go phi) (shift_lvl k m) (shift_lvl k p)
+  | TFVar phi x       => TFVar (go phi) (g x)
+  | TApp phi m p      => TApp (go phi) (ren_lvl g m) (ren_lvl g p)
   | TLvl phi l        => TLvl (go phi) l
-  | TUOp phi op u => TUOp (go phi) op (shift_lvl k u)
-  | TPi phi a psi b   => TPi (go phi) (shift_lvl k a) (go psi) (shift_lvl k b)
-  | TLc phi l         => TLc (go phi) (shift_lvl k l)
-  | TUnbox phi c      => TUnbox (go phi) c
+  | TUOp phi op u     => TUOp (go phi) op (ren_lvl g u)
+  | TPi phi a psi b   => TPi (go phi) (ren_lvl g a) (go psi) (ren_lvl g b)
+  | TSeal m phi e     => TSeal m (go phi) (match m with SLocal => ren_lvl g e | STotal => e end)
   end.
 
-Fixpoint shift_lvl_tele (k : Z) (ts : list tm) : list tm :=
-  match ts with
-  | [] => []
-  | u :: us => shift_lvl k u :: shift_lvl_tele k us
-  end.
+Definition ren_lvl_tele g := map (ren_lvl g).
 
-Fixpoint lift_lvl (r : nat) (x : D) (t : tm) : tm :=
-  let fix go (ts : list tm) : list tm :=
-    match ts with
-    | [] => []
-    | u :: us => lift_lvl r x u :: go us
-    end
-  in
-  match t with
-  | TBVar theta y => TBVar (go theta) y
-  | TFVar theta z =>
-      if d_ltb z x then TFVar (go theta) z
-      else TFVar (go theta) (d_shift z (Z.of_nat r))
-  | TApp theta m p => TApp (go theta) (lift_lvl r x m) (lift_lvl r x p)
-  | TLvl theta l => TLvl (go theta) l
-  | TUOp theta op u => TUOp (go theta) op (lift_lvl r x u)
-  | TPi theta a psi b =>
-      TPi (go theta) (lift_lvl r x a) (go psi) (lift_lvl r x b)
-  | TLc theta l => TLc (go theta) (lift_lvl r x l)
-  | TUnbox theta c => TUnbox (go theta) c
-  end.
+Definition lift_ren (m c : nat) (y : nat) : nat :=
+  if Nat.ltb y c then y else y + m.
 
-Fixpoint lift_lvl_tele (r : nat) (x : D) (ts : list tm) : list tm :=
-  match ts with
-  | [] => []
-  | u :: us => lift_lvl r x u :: lift_lvl_tele r x us
-  end.
+Definition lift_idx (m c : nat) (t : tm) : tm := ren_idx (lift_ren m c) t.
+Definition lift_idx_tele m c := ren_idx_tele (lift_ren m c).
 
-(** ** Substitutions, [@], and Cross-Axis Bridge ([open_at] / [close_at]) *)
+Definition single_sub (p : tm) (k : nat) (y : nat) : tm :=
+  if Nat.ltb y k then TBVar [] y
+  else if Nat.eqb y k then lift_idx k 0 p
+  else TBVar [] (y - 1).
 
-Fixpoint sub_idx (p : tm) (k : nat) (q : tm) : tm :=
-  let fix go (k0 : nat) (ts : list tm) : list tm :=
-    match ts with
-    | [] => []
-    | u :: us => sub_idx p k0 u :: go (S k0) us
-    end
-  in
-  match q with
-  | TBVar theta y =>
-      let th' := go k theta in
-      let target := length theta + k in
-      if Nat.ltb y target then TBVar th' y
-      else if Nat.eqb y target then tconcat th' (lift_idx target 0 p)
-      else TBVar th' (y - 1)
-  | TFVar theta x =>
-      TFVar (go k theta) x
-  | TApp theta m n =>
-      let k1 := length theta + k in
-      TApp (go k theta) (sub_idx p k1 m) (sub_idx p k1 n)
-  | TLvl theta l =>
-      TLvl (go k theta) l
-  | TUOp theta op u => TUOp (go k theta) op (sub_idx p (length theta + k) u)
-  | TPi theta a psi b =>
-      let k1 := length theta + k in
-      mk_pi (go k theta) (sub_idx p k1 a :: go (S k1) psi) (sub_idx p (S (length psi + k1)) b)
-  | TLc theta l =>
-      TLc (go k theta) l
-  | TUnbox theta c =>
-      TUnbox (go k theta) c
-  end.
+Definition sub_idx (p : tm) (k : nat) (q : tm) : tm := subst_idx (single_sub p k) q.
+Definition sub_idx_tele p k := subst_idx_tele (single_sub p k).
 
-Fixpoint sub_idx_tele (p : tm) (k : nat) (ts : list tm) : list tm :=
-  match ts with
-  | [] => []
-  | u :: us => sub_idx p k u :: sub_idx_tele p (S k) us
-  end.
+Definition single_lvl_sub (p : tm) (x0 : D) (x : D) : tm :=
+  if d_ltb x x0 then TFVar [] x
+  else if d_eqb x x0 then p
+  else TFVar [] (d_shift x (-1)%Z).
+
+Definition sub_lvl (p : tm) (x : D) (q : tm) : tm := subst_lvl_par (single_lvl_sub p x) q.
+Definition sub_lvl_tele p x := subst_lvl_par_tele (single_lvl_sub p x).
+
+Definition shift_lvl (k : Z) (t : tm) : tm := ren_lvl (fun x => d_shift x k) t.
+Definition shift_lvl_tele k := ren_lvl_tele (fun x => d_shift x k).
+
+Definition lift_lvl_ren (r : nat) (x z : D) :=
+  if d_ltb z x then z else d_shift z (Z.of_nat r).
+Definition lift_lvl (r : nat) (x : D) (t : tm) : tm := ren_lvl (lift_lvl_ren r x) t.
+Definition lift_lvl_tele r x := ren_lvl_tele (lift_lvl_ren r x).
 
 Fixpoint apply_at (m p : tm) : tm :=
   match m with
@@ -534,52 +560,17 @@ Fixpoint apply_at (m p : tm) : tm :=
   | TLvl (_ :: psi) l        => sub_idx p 0 (TLvl psi l)
   | TUOp (_ :: psi) op u     => sub_idx p 0 (TUOp psi op u)
   | TPi   (_ :: psi) a xi b  => sub_idx p 0 (TPi psi a xi b)
-  | TLc   (_ :: psi) l       => TLc (sub_idx_tele p 0 psi) l
-  | TUnbox (_ :: psi) c      => TUnbox (sub_idx_tele p 0 psi) c
-  | TLc   [] l =>
-      match p with
-      | TLc [] p1 => TLc [] (apply_at l p1)
-      | _         => apply_at l p
-      end
-  | TUnbox [] c =>
-      match p with
-      | TUnbox [] p0 => TUnbox [] (apply_at c p0)
-      | _            => apply_at c p
+  | TSeal s phi e =>
+      match phi with
+      | _ :: psi => sub_idx p 0 (TSeal s psi e)
+      | [] =>
+          match p with
+          | TSeal s' [] q =>
+              if seal_mode_eqb s s' then TSeal s [] (apply_at e q) else apply_at e p
+          | _ => apply_at e p
+          end
       end
   | _ => m
-  end.
-
-Fixpoint sub_lvl (p : tm) (x : D) (q : tm) : tm :=
-  let fix go (ts : list tm) : list tm :=
-    match ts with
-    | [] => []
-    | u :: us => sub_lvl p x u :: go us
-    end
-  in
-  match q with
-  | TBVar theta y => TBVar (go theta) y
-  | TFVar theta z =>
-      let th' := go theta in
-      if d_ltb z x then TFVar th' z
-      else if d_eqb z x then tconcat th' p
-      else TFVar th' (d_shift z (-1)%Z)
-  | TApp theta m n =>
-      TApp (go theta) (sub_lvl p x m) (sub_lvl p x n)
-  | TLvl theta l =>
-      TLvl (go theta) l
-  | TUOp theta op u => TUOp (go theta) op (sub_lvl p x u)
-  | TPi theta a psi b =>
-      mk_pi (go theta) (sub_lvl p x a :: go psi) (sub_lvl p x b)
-  | TLc theta l =>
-      TLc (go theta) (sub_lvl p x l)
-  | TUnbox theta c =>
-      TUnbox (go theta) c
-  end.
-
-Fixpoint sub_lvl_tele (p : tm) (x : D) (ts : list tm) : list tm :=
-  match ts with
-  | [] => []
-  | u :: us => sub_lvl p x u :: sub_lvl_tele p x us
   end.
 
 Definition open_at (i : D) (r : tm) : tm :=
@@ -594,10 +585,9 @@ Fixpoint fvar_in_b (i : D) (t : tm) : bool :=
   | TFVar phi x       => go phi || d_eqb x i
   | TApp phi m p      => go phi || fvar_in_b i m || fvar_in_b i p
   | TLvl phi _        => go phi
-  | TUOp phi _ u       => go phi || fvar_in_b i u
+  | TUOp phi _ u     => go phi || fvar_in_b i u
   | TPi phi a psi b   => go phi || fvar_in_b i a || go psi || fvar_in_b i b
-  | TLc phi l         => go phi || fvar_in_b i l
-  | TUnbox phi _      => go phi
+  | TSeal m phi e     => match m with SLocal => go phi || fvar_in_b i e | STotal => go phi end
   end.
 
 Fixpoint fvar_in_b_tele (i : D) (ts : list tm) : bool :=
@@ -638,12 +628,13 @@ Fixpoint close_at (i : D) (k : nat) (q : tm) : tm :=
   | TPi theta a psi b =>
       let c1 := length theta + k in
       mk_pi (go k theta) (close_at i c1 a :: go (S c1) psi) (close_at i (S (length psi + c1)) b)
-  | TLc theta l =>
-      if fvar_in_b i l
-      then tconcat (go k theta) (close_at i (length theta + k) l)
-      else TLc (go k theta) l
-  | TUnbox theta c =>
-      TUnbox (go k theta) c
+  | TSeal m theta e =>
+      let phi := go k theta in
+      match m with
+      | SLocal => if fvar_in_b i e then tconcat phi (close_at i (length theta + k) e)
+                  else TLc phi e
+      | STotal => TUnbox phi e
+      end
   end.
 
 Fixpoint close_at_tele (i : D) (k : nat) (ts : list tm) : list tm :=
@@ -653,46 +644,6 @@ Fixpoint close_at_tele (i : D) (k : nat) (ts : list tm) : list tm :=
   end.
 
 (** ** Fold lemmas for nested fixpoints *)
-
-Lemma lift_idx_tele_fold : forall m ts c,
-  (fix go (c0 : nat) (l : list tm) : list tm :=
-    match l with [] => [] | u :: us => lift_idx m c0 u :: go (S c0) us end) c ts
-  = lift_idx_tele m c ts.
-Proof.
-  intros m ts; induction ts as [|u us IH]; intros c; simpl; [reflexivity | f_equal; apply IH].
-Qed.
-
-Lemma shift_lvl_tele_fold : forall k ts,
-  (fix go (l : list tm) : list tm :=
-    match l with [] => [] | u :: us => shift_lvl k u :: go us end) ts
-  = shift_lvl_tele k ts.
-Proof.
-  intros k ts; induction ts as [|u us IH]; simpl; [reflexivity | f_equal; apply IH].
-Qed.
-
-Lemma lift_lvl_tele_fold : forall r x ts,
-  (fix go (l : list tm) : list tm :=
-    match l with [] => [] | u :: us => lift_lvl r x u :: go us end) ts
-  = lift_lvl_tele r x ts.
-Proof.
-  intros r x ts; induction ts as [|u us IH]; simpl; [reflexivity | f_equal; apply IH].
-Qed.
-
-Lemma sub_idx_tele_fold : forall p ts k,
-  (fix go (k0 : nat) (l : list tm) : list tm :=
-    match l with [] => [] | u :: us => sub_idx p k0 u :: go (S k0) us end) k ts
-  = sub_idx_tele p k ts.
-Proof.
-  intros p ts; induction ts as [|u us IH]; intros k; simpl; [reflexivity | f_equal; apply IH].
-Qed.
-
-Lemma sub_lvl_tele_fold : forall p x ts,
-  (fix go (l : list tm) : list tm :=
-    match l with [] => [] | u :: us => sub_lvl p x u :: go us end) ts
-  = sub_lvl_tele p x ts.
-Proof.
-  intros p x ts; induction ts as [|u us IH]; simpl; [reflexivity | f_equal; apply IH].
-Qed.
 
 Lemma close_at_tele_fold : forall i ts k,
   (fix go (k0 : nat) (l : list tm) : list tm :=
@@ -709,44 +660,9 @@ Ltac fold_all :=
   fold_lem lvl_below_tele_fold;
   fold_lem fvar_not_in_tele_fold;
   fold_lem fvar_in_b_tele_fold;
-  fold_lem lift_idx_tele_fold;
-  fold_lem shift_lvl_tele_fold;
-  fold_lem lift_lvl_tele_fold;
-  fold_lem sub_idx_tele_fold;
-  fold_lem sub_lvl_tele_fold;
   fold_lem close_at_tele_fold.
 
 (** ** Length and concatenation distribution lemmas *)
-
-Lemma lift_idx_tele_length : forall m c ts,
-  length (lift_idx_tele m c ts) = length ts.
-Proof.
-  intros m c ts; revert c; induction ts as [|u us IH]; intros c; simpl; [reflexivity | f_equal; apply IH].
-Qed.
-
-Lemma shift_lvl_tele_length : forall k ts,
-  length (shift_lvl_tele k ts) = length ts.
-Proof.
-  intros k ts; induction ts as [|u us IH]; simpl; [reflexivity | f_equal; apply IH].
-Qed.
-
-Lemma lift_lvl_tele_length : forall r x ts,
-  length (lift_lvl_tele r x ts) = length ts.
-Proof.
-  intros r x ts; induction ts as [|u us IH]; simpl; [reflexivity | f_equal; apply IH].
-Qed.
-
-Lemma sub_idx_tele_length : forall p k ts,
-  length (sub_idx_tele p k ts) = length ts.
-Proof.
-  intros p k ts; revert k; induction ts as [|u us IH]; intros k; simpl; [reflexivity | f_equal; apply IH].
-Qed.
-
-Lemma sub_lvl_tele_length : forall p x ts,
-  length (sub_lvl_tele p x ts) = length ts.
-Proof.
-  intros p x ts; induction ts as [|u us IH]; simpl; [reflexivity | f_equal; apply IH].
-Qed.
 
 Lemma close_at_tele_length : forall i k ts,
   length (close_at_tele i k ts) = length ts.
@@ -754,182 +670,38 @@ Proof.
   intros i k ts; revert k; induction ts as [|u us IH]; intros k; simpl; [reflexivity | f_equal; apply IH].
 Qed.
 
-Lemma lift_idx_tele_app : forall m c u v,
-  lift_idx_tele m c (u ++ v) = lift_idx_tele m c u ++ lift_idx_tele m (length u + c) v.
+Lemma ren_lvl_tele_length : forall g ts,
+  length (ren_lvl_tele g ts) = length ts.
+Proof. intros; apply length_map. Qed.
+
+Lemma ren_lvl_tele_app : forall g u v,
+  ren_lvl_tele g (u ++ v) = ren_lvl_tele g u ++ ren_lvl_tele g v.
+Proof. intros; apply map_app. Qed.
+
+Lemma ren_lvl_tconcat : forall g phi b,
+  ren_lvl g (tconcat phi b) = tconcat (map (ren_lvl g) phi) (ren_lvl g b).
 Proof.
-  intros m c u v; revert c; induction u as [|a u IH]; intros c; simpl.
-  - reflexivity.
-  - f_equal; rewrite IH; replace (S (length u + c)) with (length u + S c) by lia; reflexivity.
+  intros g phi []; simpl; fold_all; rewrite map_app; reflexivity.
 Qed.
 
-Lemma shift_lvl_tele_app : forall k u v,
-  shift_lvl_tele k (u ++ v) = shift_lvl_tele k u ++ shift_lvl_tele k v.
+Lemma ren_lvl_mk_pi : forall g phi psi b,
+  ren_lvl g (mk_pi phi psi b) =
+  mk_pi (map (ren_lvl g) phi) (map (ren_lvl g) psi) (ren_lvl g b).
 Proof.
-  intros k u v; induction u as [|a u IH]; simpl; [reflexivity | f_equal; apply IH].
-Qed.
-
-Lemma lift_lvl_tele_app : forall r x u v,
-  lift_lvl_tele r x (u ++ v) = lift_lvl_tele r x u ++ lift_lvl_tele r x v.
-Proof.
-  intros r x u v; induction u as [|a u IH]; simpl; [reflexivity | f_equal; apply IH].
-Qed.
-
-Lemma sub_idx_tele_app : forall p k u v,
-  sub_idx_tele p k (u ++ v) = sub_idx_tele p k u ++ sub_idx_tele p (length u + k) v.
-Proof.
-  intros p k u v; revert k; induction u as [|a u IH]; intros k; simpl.
-  - reflexivity.
-  - f_equal; rewrite IH; replace (S (length u + k)) with (length u + S k) by lia; reflexivity.
-Qed.
-
-Lemma sub_lvl_tele_app : forall p x u v,
-  sub_lvl_tele p x (u ++ v) = sub_lvl_tele p x u ++ sub_lvl_tele p x v.
-Proof.
-  intros p x u v; induction u as [|a u IH]; simpl; [reflexivity | f_equal; apply IH].
-Qed.
-
-Lemma lift_idx_tconcat : forall m c phi b,
-  lift_idx m c (tconcat phi b) =
-  tconcat (lift_idx_tele m c phi) (lift_idx m (length phi + c) b).
-Proof.
-  intros m c phi []; simpl; fold_all;
-    rewrite ?lift_idx_tele_app, ?length_app;
-    try reflexivity.
-  - replace (length phi + length phi0 + c) with (length phi0 + (length phi + c)) by lia.
-    destruct (Nat.ltb y (length phi0 + (length phi + c))); reflexivity.
-  - replace (length phi + length phi0 + c) with (length phi0 + (length phi + c)) by lia; reflexivity.
-  - replace (length phi + length phi0 + c) with (length phi0 + (length phi + c)) by lia; reflexivity.
-  - replace (length phi + length phi0 + c) with (length phi0 + (length phi + c)) by lia; reflexivity.
-Qed.
-
-Lemma lift_idx_mk_pi : forall m c phi psi b,
-  lift_idx m c (mk_pi phi psi b) =
-  mk_pi (lift_idx_tele m c phi)
-        (lift_idx_tele m (length phi + c) psi)
-        (lift_idx m (length psi + (length phi + c)) b).
-Proof.
-  intros m c phi [|a psi'] b; simpl.
-  - apply lift_idx_tconcat.
-  - replace (length psi' + S (length phi + c)) with (S (length psi' + (length phi + c))) by lia.
-    destruct b; simpl; fold_all; try reflexivity.
-    + destruct (Nat.ltb y (length phi0 + S (length psi' + (length phi + c)))); reflexivity.
-    + destruct phi0; simpl; fold_all.
-      * rewrite lift_idx_tele_app, length_app; simpl.
-        replace (length psi' + S (length phi + c)) with (S (length psi' + (length phi + c))) by lia.
-        f_equal; f_equal; lia.
-      * reflexivity.
-Qed.
-
-Lemma shift_lvl_tconcat : forall k phi b,
-  shift_lvl k (tconcat phi b) = tconcat (shift_lvl_tele k phi) (shift_lvl k b).
-Proof.
-  intros k phi []; simpl; fold_all; rewrite shift_lvl_tele_app; reflexivity.
-Qed.
-
-Lemma shift_lvl_mk_pi : forall k phi psi b,
-  shift_lvl k (mk_pi phi psi b) =
-  mk_pi (shift_lvl_tele k phi) (shift_lvl_tele k psi) (shift_lvl k b).
-Proof.
-  intros k phi [|a psi'] b; simpl.
-  - apply shift_lvl_tconcat.
+  intros g phi [|a psi'] b; simpl.
+  - apply ren_lvl_tconcat.
   - destruct b; simpl; fold_all; try reflexivity.
-    destruct phi0; simpl; fold_all; [rewrite shift_lvl_tele_app; reflexivity | reflexivity].
+    destruct phi0; simpl; fold_all; [rewrite map_app; reflexivity | reflexivity].
 Qed.
 
-Lemma lift_lvl_tconcat : forall r x phi b,
-  lift_lvl r x (tconcat phi b) = tconcat (lift_lvl_tele r x phi) (lift_lvl r x b).
+Lemma norm_pi_ren_lvl : forall g t,
+  norm_pi t -> norm_pi (ren_lvl g t).
 Proof.
-  intros r x phi []; simpl; fold_all; rewrite lift_lvl_tele_app; try reflexivity.
-  destruct (d_ltb x0 x); reflexivity.
-Qed.
-
-Lemma lift_lvl_mk_pi : forall r x phi psi b,
-  lift_lvl r x (mk_pi phi psi b) =
-  mk_pi (lift_lvl_tele r x phi) (lift_lvl_tele r x psi) (lift_lvl r x b).
-Proof.
-  intros r x phi [|a psi'] b; simpl.
-  - apply lift_lvl_tconcat.
-  - destruct b; simpl; fold_all; try reflexivity.
-    + destruct (d_ltb x0 x); reflexivity.
-    + destruct phi0; simpl; fold_all; [rewrite lift_lvl_tele_app; reflexivity | reflexivity].
-Qed.
-
-Lemma sub_idx_tconcat : forall p k phi b,
-  sub_idx p k (tconcat phi b) =
-  tconcat (sub_idx_tele p k phi) (sub_idx p (length phi + k) b).
-Proof.
-  intros p k phi []; simpl; fold_all;
-    rewrite ?sub_idx_tele_app, ?length_app;
-    try reflexivity.
-  - replace (length phi + length phi0 + k) with (length phi0 + (length phi + k)) by lia.
-    destruct (Nat.ltb y (length phi0 + (length phi + k))); [reflexivity |].
-    destruct (Nat.eqb y (length phi0 + (length phi + k))); [apply tconcat_assoc | reflexivity].
-  - replace (length phi + length phi0 + k) with (length phi0 + (length phi + k)) by lia; reflexivity.
-  - replace (length phi + length phi0 + k) with (length phi0 + (length phi + k)) by lia; reflexivity.
-  - replace (length phi + length phi0 + k) with (length phi0 + (length phi + k)) by lia.
-    destruct (sub_idx p (S (length psi + (length phi0 + (length phi + k)))) b);
-      simpl; try reflexivity.
-    destruct phi1; reflexivity.
-Qed.
-
-Lemma sub_idx_mk_pi : forall p k phi psi b,
-  sub_idx p k (mk_pi phi psi b) =
-  mk_pi (sub_idx_tele p k phi)
-        (sub_idx_tele p (length phi + k) psi)
-        (sub_idx p (length psi + (length phi + k)) b).
-Proof.
-  intros p k phi [|a psi'] b; simpl.
-  - apply sub_idx_tconcat.
-  - replace (length psi' + S (length phi + k)) with (S (length psi' + (length phi + k))) by lia.
-    destruct b; simpl; fold_all; try reflexivity.
-    destruct phi0; simpl; fold_all.
-    + rewrite sub_idx_tele_app, length_app; simpl.
-      replace (length psi' + S (length phi + k)) with (S (length psi' + (length phi + k))) by lia.
-      replace (S (length psi' + S (length psi) + (length phi + k)))
-         with (S (length psi + S (length psi' + (length phi + k)))) by lia.
-      destruct (sub_idx p (S (length psi + S (length psi' + (length phi + k)))) b2);
-        simpl; try reflexivity.
-      destruct phi0; simpl; [rewrite <- app_assoc; reflexivity | reflexivity].
-    + reflexivity.
-Qed.
-
-Lemma sub_lvl_tconcat : forall p x phi b,
-  sub_lvl p x (tconcat phi b) =
-  tconcat (sub_lvl_tele p x phi) (sub_lvl p x b).
-Proof.
-  intros p x phi []; simpl; fold_all; rewrite ?sub_lvl_tele_app; try reflexivity.
-  - destruct (d_ltb x0 x); [reflexivity |].
-    destruct (d_eqb x0 x); [apply tconcat_assoc | reflexivity].
-  - destruct (sub_lvl p x b); simpl; try reflexivity.
-    destruct phi1; reflexivity.
-Qed.
-
-Lemma sub_lvl_mk_pi : forall p x phi psi b,
-  sub_lvl p x (mk_pi phi psi b) =
-  mk_pi (sub_lvl_tele p x phi) (sub_lvl_tele p x psi) (sub_lvl p x b).
-Proof.
-  intros p x phi [|a psi'] b; simpl.
-  - apply sub_lvl_tconcat.
-  - destruct b; simpl; fold_all; try reflexivity.
-    destruct phi0; simpl; fold_all.
-    + rewrite sub_lvl_tele_app; simpl.
-      destruct (sub_lvl p x b2); simpl; try reflexivity.
-      destruct phi0; simpl; [rewrite <- app_assoc; reflexivity | reflexivity].
-    + reflexivity.
-Qed.
-
-#[local] Arguments mk_pi : simpl never.
-
-(** ** Level shifts and lifts *)
-
-Lemma norm_pi_shift_lvl : forall k t,
-  norm_pi t -> norm_pi (shift_lvl k t).
-Proof.
-  intros k.
+  intros g.
   refine (tm_ind_mut
-    (fun t => norm_pi t -> norm_pi (shift_lvl k t))
-    (fun ts => norm_pi_tele ts -> norm_pi_tele (shift_lvl_tele k ts))
-    _ _ _ _ _ _ _ _ _ _); intros; simpl in *; fold_all.
+    (fun t => norm_pi t -> norm_pi (ren_lvl g t))
+    (fun ts => norm_pi_tele ts -> norm_pi_tele (map (ren_lvl g) ts))
+    _ _ _ _ _ _ _ _ _); [.. | intros []]; intros; simpl in *; fold_all.
   - exact I.
   - destruct H1; split; auto.
   - auto.
@@ -944,32 +716,19 @@ Proof.
   - destruct H1; split; auto.
 Qed.
 
-Theorem lift_lvl_lift_idx_comm : forall (r : nat) (x : D) (m c : nat) (t : tm),
-  lift_lvl r x (lift_idx m c t) = lift_idx m c (lift_lvl r x t).
-Proof.
-  intros r x m c t; revert t c.
-  refine (tm_ind_mut
-    (fun t => forall c, lift_lvl r x (lift_idx m c t) = lift_idx m c (lift_lvl r x t))
-    (fun ts => forall c, lift_lvl_tele r x (lift_idx_tele m c ts) = lift_idx_tele m c (lift_lvl_tele r x ts))
-    _ _ _ _ _ _ _ _ _ _); intros; simpl; fold_all; rewrite ?lift_lvl_tele_length.
-  - reflexivity.
-  - f_equal; auto.
-  - destruct (Nat.ltb y (length phi + c)); simpl; fold_all; f_equal; auto.
-  - destruct (d_ltb x0 x); simpl; fold_all; f_equal; auto.
-  - f_equal; auto.
-  - f_equal; auto.
-  - f_equal; auto.
-  - f_equal; auto.
-  - f_equal; auto.
-  - f_equal; auto.
-Qed.
+Lemma norm_pi_shift_lvl k t : norm_pi t -> norm_pi (shift_lvl k t).
+Proof. apply norm_pi_ren_lvl. Qed.
+
+Lemma norm_pi_lift_lvl r x t : norm_pi t -> norm_pi (lift_lvl r x t).
+Proof. apply norm_pi_ren_lvl. Qed.
 
 Lemma shift_lvl_zero : forall t, shift_lvl 0%Z t = t.
 Proof.
   refine (tm_ind_mut
     (fun t => shift_lvl 0%Z t = t)
     (fun ts => shift_lvl_tele 0%Z ts = ts)
-    _ _ _ _ _ _ _ _ _ _); intros; simpl; fold_all; try (f_equal; auto; apply d_shift_zero).
+    _ _ _ _ _ _ _ _ _); [.. | intros []]; intros; unfold shift_lvl, shift_lvl_tele in *;
+    simpl; fold_all; try (f_equal; auto; apply d_shift_zero).
 Qed.
 
 Lemma shift_lvl_add : forall k1 k2 t,
@@ -979,17 +738,20 @@ Proof.
   refine (tm_ind_mut
     (fun t => shift_lvl k2 (shift_lvl k1 t) = shift_lvl (k1 + k2)%Z t)
     (fun ts => shift_lvl_tele k2 (shift_lvl_tele k1 ts) = shift_lvl_tele (k1 + k2)%Z ts)
-    _ _ _ _ _ _ _ _ _ _); intros; simpl; fold_all; try (f_equal; auto; apply d_shift_add).
+    _ _ _ _ _ _ _ _ _); [.. | intros []]; intros; unfold shift_lvl, shift_lvl_tele in *;
+    simpl; fold_all; try (f_equal; auto; apply d_shift_add).
 Qed.
 
 Lemma shift_lvl_tele_add : forall k1 k2 ts,
   shift_lvl_tele k2 (shift_lvl_tele k1 ts) = shift_lvl_tele (k1 + k2)%Z ts.
 Proof.
+  unfold shift_lvl_tele.
   intros k1 k2 ts; induction ts as [|u us IH]; simpl; [reflexivity | f_equal; [apply shift_lvl_add | exact IH]].
 Qed.
 
 Lemma shift_lvl_tele_zero : forall ts, shift_lvl_tele 0%Z ts = ts.
 Proof.
+  unfold shift_lvl_tele.
   induction ts as [|u us IH]; simpl; [reflexivity | f_equal; [apply shift_lvl_zero | exact IH]].
 Qed.
 
@@ -1000,7 +762,8 @@ Proof.
   refine (tm_ind_mut
     (fun t => pfree t -> shift_lvl k t = t)
     (fun ts => pfree_tele ts -> shift_lvl_tele k ts = ts)
-    _ _ _ _ _ _ _ _ _ _); intros; simpl in *; fold_all; try contradiction; try (f_equal; tauto).
+    _ _ _ _ _ _ _ _ _); [.. | intros []]; intros; unfold shift_lvl, shift_lvl_tele in *;
+    simpl in *; fold_all; try contradiction; try (f_equal; tauto).
 Qed.
 
 Theorem lift_lvl_below_id : forall r i x t,
@@ -1010,10 +773,11 @@ Proof.
   refine (tm_ind_mut
     (fun t => lvl_below i t -> d_le i x -> lift_lvl r x t = t)
     (fun ts => lvl_below_tele i ts -> d_le i x -> lift_lvl_tele r x ts = ts)
-    _ _ _ _ _ _ _ _ _ _); intros; simpl in *; fold_all; try (f_equal; tauto; fail).
+    _ _ _ _ _ _ _ _ _); [.. | intros []]; intros; unfold lift_lvl, lift_lvl_tele in *;
+    simpl in *; fold_all; try (f_equal; tauto; fail).
   destruct H0 as [Hphi Hlt].
   assert (d_ltb x0 x = true) as E by (apply d_ltb_spec; eapply d_lt_le_trans; eauto).
-  rewrite E; f_equal; auto.
+  unfold lift_lvl_ren; rewrite E; f_equal; auto.
 Qed.
 
 (** ** Parallel renaming and substitution on both axes *)
@@ -1029,19 +793,7 @@ Proof.
       destruct phi0; simpl; [rewrite <- app_assoc; reflexivity | reflexivity].
 Qed.
 
-(** *** 1. General Parallel Index Renaming [ren_idx] *)
-
-Definition up_ren (xi : nat -> nat) (y : nat) : nat :=
-  match y with
-  | 0 => 0
-  | S y' => S (xi y')
-  end.
-
-Fixpoint upn_ren (n : nat) (xi : nat -> nat) : nat -> nat :=
-  match n with
-  | 0 => xi
-  | S n' => upn_ren n' (up_ren xi)
-  end.
+(** *** General Parallel Index Renaming [ren_idx] *)
 
 Lemma upn_ren_S : forall n xi,
   upn_ren n (up_ren xi) = up_ren (upn_ren n xi).
@@ -1081,40 +833,6 @@ Proof.
   induction n as [|n IH]; intros xi1 xi2 y; simpl; [reflexivity |].
   rewrite IH; apply upn_ren_ext; intros [|z]; reflexivity.
 Qed.
-
-Fixpoint ren_idx (xi : nat -> nat) (t : tm) : tm :=
-  let fix go (f : nat -> nat) (ts : list tm) : list tm :=
-    match ts with
-    | [] => []
-    | u :: us => ren_idx f u :: go (up_ren f) us
-    end
-  in
-  match t with
-  | TBVar theta y =>
-      TBVar (go xi theta) (upn_ren (length theta) xi y)
-  | TFVar theta x =>
-      TFVar (go xi theta) x
-  | TApp theta m p =>
-      let xi1 := upn_ren (length theta) xi in
-      TApp (go xi theta) (ren_idx xi1 m) (ren_idx xi1 p)
-  | TLvl theta l =>
-      TLvl (go xi theta) l
-  | TUOp theta op u => TUOp (go xi theta) op (ren_idx (upn_ren (length theta) xi) u)
-  | TPi theta a psi b =>
-      let xi1 := upn_ren (length theta) xi in
-      let xi2 := up_ren xi1 in
-      TPi (go xi theta) (ren_idx xi1 a) (go xi2 psi) (ren_idx (upn_ren (length psi) xi2) b)
-  | TLc theta l =>
-      TLc (go xi theta) l
-  | TUnbox theta u =>
-      TUnbox (go xi theta) u
-  end.
-
-Fixpoint ren_idx_tele (xi : nat -> nat) (ts : list tm) : list tm :=
-  match ts with
-  | [] => []
-  | u :: us => ren_idx xi u :: ren_idx_tele (up_ren xi) us
-  end.
 
 Lemma ren_idx_tele_fold : forall ts xi,
   (fix go (f : nat -> nat) (l : list tm) : list tm :=
@@ -1164,7 +882,7 @@ Proof.
   refine (tm_ind_mut
     (fun t => forall xi1 xi2, (forall y, xi1 y = xi2 y) -> ren_idx xi1 t = ren_idx xi2 t)
     (fun ts => forall xi1 xi2, (forall y, xi1 y = xi2 y) -> ren_idx_tele xi1 ts = ren_idx_tele xi2 ts)
-    _ _ _ _ _ _ _ _ _ _); intros; simpl; fold_lem ren_idx_tele_fold.
+    _ _ _ _ _ _ _ _ _); intros; simpl; fold_lem ren_idx_tele_fold.
   - reflexivity.
   - f_equal; [apply H; assumption | apply H0, up_ren_ext; assumption].
   - f_equal; [apply H; assumption | apply upn_ren_ext; assumption].
@@ -1177,7 +895,6 @@ Proof.
       | apply H0, upn_ren_ext; assumption
       | apply H1, up_ren_ext, upn_ren_ext; assumption
       | apply H2, upn_ren_ext, up_ren_ext, upn_ren_ext; assumption ].
-  - f_equal; apply H; assumption.
   - f_equal; apply H; assumption.
 Qed.
 
@@ -1194,7 +911,7 @@ Proof.
   refine (tm_ind_mut
     (fun t => forall xi, (forall y, xi y = y) -> ren_idx xi t = t)
     (fun ts => forall xi, (forall y, xi y = y) -> ren_idx_tele xi ts = ts)
-    _ _ _ _ _ _ _ _ _ _); intros; simpl; fold_lem ren_idx_tele_fold.
+    _ _ _ _ _ _ _ _ _); intros; simpl; fold_lem ren_idx_tele_fold.
   - reflexivity.
   - f_equal; [apply H; assumption | apply H0; intros [|z]; simpl; auto].
   - f_equal; [apply H; assumption | apply upn_ren_id; assumption].
@@ -1205,7 +922,6 @@ Proof.
   - pose proof (upn_ren_id 1 _ (upn_ren_id (length phi) _ H3)) as Hxi2.
     f_equal; [apply H | apply H0; apply upn_ren_id | apply H1 | apply H2; apply upn_ren_id]; assumption.
   - f_equal; apply H; assumption.
-  - f_equal; apply H; assumption.
 Qed.
 
 Theorem ren_idx_comp : forall t xi1 xi2,
@@ -1214,7 +930,7 @@ Proof.
   refine (tm_ind_mut
     (fun t => forall xi1 xi2, ren_idx xi2 (ren_idx xi1 t) = ren_idx (fun y => xi2 (xi1 y)) t)
     (fun ts => forall xi1 xi2, ren_idx_tele xi2 (ren_idx_tele xi1 ts) = ren_idx_tele (fun y => xi2 (xi1 y)) ts)
-    _ _ _ _ _ _ _ _ _ _); intros; simpl; fold_lem ren_idx_tele_fold; rewrite ?ren_idx_tele_length.
+    _ _ _ _ _ _ _ _ _); intros; simpl; fold_lem ren_idx_tele_fold; rewrite ?ren_idx_tele_length.
   - reflexivity.
   - rewrite H, H0; f_equal; apply ren_idx_tele_ext; intros [|y]; reflexivity.
   - f_equal; [apply H | apply upn_ren_comp].
@@ -1228,7 +944,6 @@ Proof.
     + apply ren_idx_ext; intros y; rewrite upn_ren_comp.
       apply upn_ren_ext; intros [|z]; simpl; [reflexivity | f_equal; apply upn_ren_comp].
   - f_equal; apply H.
-  - f_equal; apply H.
 Qed.
 
 Lemma norm_pi_ren_idx : forall t xi,
@@ -1237,7 +952,7 @@ Proof.
   refine (tm_ind_mut
     (fun t => forall xi, norm_pi t -> norm_pi (ren_idx xi t))
     (fun ts => forall xi, norm_pi_tele ts -> norm_pi_tele (ren_idx_tele xi ts))
-    _ _ _ _ _ _ _ _ _ _); intros; simpl in *; fold_all; fold_lem ren_idx_tele_fold.
+    _ _ _ _ _ _ _ _ _); intros; simpl in *; fold_all; fold_lem ren_idx_tele_fold.
   - exact I.
   - destruct H1; split; auto.
   - auto.
@@ -1249,7 +964,6 @@ Proof.
     destruct b; simpl in *; fold_lem ren_idx_tele_fold; try exact I.
     destruct phi0; [contradiction | exact I].
   - destruct H1; split; auto.
-  - destruct H1; split; auto.
 Qed.
 
 Lemma pfree_ren_idx : forall t xi,
@@ -1258,7 +972,7 @@ Proof.
   refine (tm_ind_mut
     (fun t => forall xi, pfree t <-> pfree (ren_idx xi t))
     (fun ts => forall xi, pfree_tele ts <-> pfree_tele (ren_idx_tele xi ts))
-    _ _ _ _ _ _ _ _ _ _); intros; simpl in *; fold_all; fold_lem ren_idx_tele_fold.
+    _ _ _ _ _ _ _ _ _); intros; simpl in *; fold_all; fold_lem ren_idx_tele_fold.
   - tauto.
   - rewrite <- H, <- H0; tauto.
   - apply H.
@@ -1267,7 +981,6 @@ Proof.
   - apply H.
   - rewrite <- H, <- H0; tauto.
   - rewrite <- H, <- H0, <- H1, <- H2; tauto.
-  - rewrite <- H; tauto.
   - rewrite <- H; tauto.
 Qed.
 
@@ -1289,7 +1002,7 @@ Proof.
   refine (tm_ind_mut
     (fun t => forall n m xi, lc_at n t -> (forall y, y < n -> xi y < m) -> lc_at m (ren_idx xi t))
     (fun ts => forall n m xi, lc_at_tele n ts -> (forall y, y < n -> xi y < m) -> lc_at_tele m (ren_idx_tele xi ts))
-    _ _ _ _ _ _ _ _ _ _); intros; simpl in *; fold_all; fold_lem ren_idx_tele_fold; rewrite ?ren_idx_tele_length.
+    _ _ _ _ _ _ _ _ _); intros; simpl in *; fold_all; fold_lem ren_idx_tele_fold; rewrite ?ren_idx_tele_length.
   - exact I.
   - destruct H1 as [Hu Hus]; split; [eapply H; eauto |].
     eapply H0; [exact Hus | intros [|z] Hz; simpl; [lia | apply -> Nat.succ_lt_mono; apply H2; lia]].
@@ -1309,7 +1022,6 @@ Proof.
     replace (S (length psi + (length phi + n))) with (length psi + S (length phi + n)) in Hb by lia.
     eapply H2; [exact Hb | apply upn_ren_bound; exact Hb2].
   - destruct H1; split; [eapply H; eauto | assumption].
-  - destruct H1 as [Hphi [Hlc Hpf]]; repeat split; [eapply H; eauto | exact Hlc | exact Hpf].
 Qed.
 
 Lemma lvl_below_ren_idx : forall t i xi,
@@ -1318,7 +1030,7 @@ Proof.
   refine (tm_ind_mut
     (fun t => forall i xi, lvl_below i t -> lvl_below i (ren_idx xi t))
     (fun ts => forall i xi, lvl_below_tele i ts -> lvl_below_tele i (ren_idx_tele xi ts))
-    _ _ _ _ _ _ _ _ _ _); intros; simpl in *; fold_all; fold_lem ren_idx_tele_fold.
+    _ _ _ _ _ _ _ _ _); intros; simpl in *; fold_all; fold_lem ren_idx_tele_fold.
   - exact I.
   - destruct H1; split; eauto.
   - eapply H; eauto.
@@ -1328,13 +1040,9 @@ Proof.
   - destruct H1 as [Hphi Hm]; repeat split; eauto.
   - destruct H3 as [Hphi [Ha [Hpsi Hb]]]; repeat split; eauto.
   - destruct H1; split; [eapply H; eauto | assumption].
-  - destruct H1; split; [eapply H; eauto | assumption].
 Qed.
 
-(** Bridge between [lift_idx m c] and [ren_idx (lift_ren m c)]. *)
-Definition lift_ren (m c : nat) (y : nat) : nat :=
-  if Nat.ltb y c then y else y + m.
-
+(** Lifting a cutoff through a prefix of binders. *)
 Lemma up_ren_lift_ren : forall m c y,
   up_ren (lift_ren m c) y = lift_ren m (S c) y.
 Proof.
@@ -1352,42 +1060,14 @@ Proof.
   apply up_ren_ext, IH.
 Qed.
 
-Lemma lift_idx_eq_ren_idx : forall m t c,
-  lift_idx m c t = ren_idx (lift_ren m c) t.
-Proof.
-  intros m.
-  refine (tm_ind_mut
-    (fun t => forall c, lift_idx m c t = ren_idx (lift_ren m c) t)
-    (fun ts => forall c, lift_idx_tele m c ts = ren_idx_tele (lift_ren m c) ts)
-    _ _ _ _ _ _ _ _ _ _); intros; simpl; fold_all; fold_lem ren_idx_tele_fold.
-  - reflexivity.
-  - rewrite H, H0; f_equal; symmetry; apply ren_idx_tele_ext, up_ren_lift_ren.
-  - rewrite H, upn_ren_lift_ren; unfold lift_ren.
-    destruct (Nat.ltb y (length phi + c)); reflexivity.
-  - f_equal; apply H.
-  - rewrite H, !H0, !H1; f_equal; symmetry; apply ren_idx_ext, upn_ren_lift_ren.
-  - f_equal; apply H.
-  - rewrite H, !H0; f_equal; symmetry; apply ren_idx_ext, upn_ren_lift_ren.
-  - rewrite H, H0, H1, H2; f_equal.
-    + symmetry; apply ren_idx_ext, upn_ren_lift_ren.
-    + symmetry; apply ren_idx_tele_ext; intros y.
-      rewrite <- up_ren_lift_ren; apply up_ren_ext, upn_ren_lift_ren.
-    + symmetry; apply ren_idx_ext; intros y.
-      replace (S (length psi + (length phi + c))) with (length psi + S (length phi + c)) by lia.
-      rewrite <- upn_ren_lift_ren; apply upn_ren_ext; intros z.
-      rewrite <- up_ren_lift_ren; apply up_ren_ext, upn_ren_lift_ren.
-  - f_equal; apply H.
-  - f_equal; apply H.
-Qed.
-
 Lemma norm_pi_lift_idx m t c : norm_pi t -> norm_pi (lift_idx m c t).
-Proof. rewrite lift_idx_eq_ren_idx; apply norm_pi_ren_idx. Qed.
+Proof. unfold lift_idx; apply norm_pi_ren_idx. Qed.
 
 Lemma lift_idx_comp : forall t m n c1 c2,
   c1 <= c2 -> c2 <= m + c1 ->
   lift_idx n c2 (lift_idx m c1 t) = lift_idx (m + n) c1 t.
 Proof.
-  intros t m n c1 c2 H1 H2; rewrite !lift_idx_eq_ren_idx, ren_idx_comp.
+  intros t m n c1 c2 H1 H2; unfold lift_idx; rewrite ren_idx_comp.
   apply ren_idx_ext; intros y; unfold lift_ren.
   destruct (Nat.ltb y c1) eqn:E1.
   - apply Nat.ltb_lt in E1; assert (Nat.ltb y c2 = true) as E2 by (apply Nat.ltb_lt; lia); rewrite E2; reflexivity.
@@ -1398,7 +1078,7 @@ Lemma lift_idx_comm : forall t m n c1 c2,
   c1 <= c2 ->
   lift_idx n (m + c2) (lift_idx m c1 t) = lift_idx m c1 (lift_idx n c2 t).
 Proof.
-  intros t m n c1 c2 Hle; rewrite !lift_idx_eq_ren_idx, !ren_idx_comp.
+  intros t m n c1 c2 Hle; unfold lift_idx; rewrite !ren_idx_comp.
   apply ren_idx_ext; intros y; unfold lift_ren.
   repeat match goal with
   | |- context [if ?a <? ?b then _ else _] => destruct (Nat.ltb_spec0 a b)
@@ -1408,7 +1088,7 @@ Qed.
 Lemma lc_at_lift_idx : forall m c n t,
   lc_at n t -> lc_at (n + m) (lift_idx m c t).
 Proof.
-  intros m c n t Hlc; rewrite lift_idx_eq_ren_idx.
+  intros m c n t Hlc; unfold lift_idx.
   eapply lc_at_ren_idx; [exact Hlc |].
   intros y Hy; unfold lift_ren; destruct (Nat.ltb y c); lia.
 Qed.
@@ -1416,28 +1096,16 @@ Qed.
 Lemma lvl_below_lift_idx : forall m c i t,
   lvl_below i t -> lvl_below i (lift_idx m c t).
 Proof.
-  intros m c i t H; rewrite lift_idx_eq_ren_idx; apply lvl_below_ren_idx; exact H.
+  intros m c i t H; unfold lift_idx; apply lvl_below_ren_idx; exact H.
 Qed.
 
 Lemma pfree_lift_idx : forall m c t,
   pfree t <-> pfree (lift_idx m c t).
 Proof.
-  intros m c t; rewrite lift_idx_eq_ren_idx; apply pfree_ren_idx.
+  intros m c t; unfold lift_idx; apply pfree_ren_idx.
 Qed.
 
-(** *** 2. General Parallel Index Substitution [subst_idx] *)
-
-Definition up_sub (sigma : nat -> tm) (y : nat) : tm :=
-  match y with
-  | 0 => TBVar [] 0
-  | S y' => ren_idx S (sigma y')
-  end.
-
-Fixpoint upn_sub (n : nat) (sigma : nat -> tm) : nat -> tm :=
-  match n with
-  | 0 => sigma
-  | S n' => upn_sub n' (up_sub sigma)
-  end.
+(** *** General Parallel Index Substitution [subst_idx] *)
 
 Lemma upn_sub_S : forall n sigma,
   upn_sub n (up_sub sigma) = up_sub (upn_sub n sigma).
@@ -1489,42 +1157,6 @@ Qed.
 
 Local Arguments mk_pi : simpl never.
 
-Fixpoint subst_idx (sigma : nat -> tm) (t : tm) : tm :=
-  let fix go (s : nat -> tm) (ts : list tm) : list tm :=
-    match ts with
-    | [] => []
-    | u :: us => subst_idx s u :: go (up_sub s) us
-    end
-  in
-  match t with
-  | TBVar theta y =>
-      tconcat (go sigma theta) (upn_sub (length theta) sigma y)
-  | TFVar theta x =>
-      TFVar (go sigma theta) x
-  | TApp theta m p =>
-      let s1 := upn_sub (length theta) sigma in
-      TApp (go sigma theta) (subst_idx s1 m) (subst_idx s1 p)
-  | TLvl theta l =>
-      TLvl (go sigma theta) l
-  | TUOp theta op u => TUOp (go sigma theta) op (subst_idx (upn_sub (length theta) sigma) u)
-  | TPi theta a psi b =>
-      let s1 := upn_sub (length theta) sigma in
-      let s2 := up_sub s1 in
-      mk_pi (go sigma theta)
-            (subst_idx s1 a :: go s2 psi)
-            (subst_idx (upn_sub (length psi) s2) b)
-  | TLc theta l =>
-      TLc (go sigma theta) l
-  | TUnbox theta u =>
-      TUnbox (go sigma theta) u
-  end.
-
-Fixpoint subst_idx_tele (sigma : nat -> tm) (ts : list tm) : list tm :=
-  match ts with
-  | [] => []
-  | u :: us => subst_idx sigma u :: subst_idx_tele (up_sub sigma) us
-  end.
-
 Lemma subst_idx_tele_length : forall sigma ts,
   length (subst_idx_tele sigma ts) = length ts.
 Proof.
@@ -1553,7 +1185,6 @@ Proof.
   - reflexivity.
   - symmetry; apply tconcat_mk_pi.
   - reflexivity.
-  - reflexivity.
 Qed.
 
 Lemma subst_idx_mk_pi : forall sigma phi psi b,
@@ -1577,7 +1208,7 @@ Proof.
   refine (tm_ind_mut
     (fun t => forall s1 s2, (forall y, s1 y = s2 y) -> subst_idx s1 t = subst_idx s2 t)
     (fun ts => forall s1 s2, (forall y, s1 y = s2 y) -> subst_idx_tele s1 ts = subst_idx_tele s2 ts)
-    _ _ _ _ _ _ _ _ _ _); intros; simpl; fold subst_idx_tele in *.
+    _ _ _ _ _ _ _ _ _); intros; simpl; fold subst_idx_tele in *.
   - reflexivity.
   - f_equal; [apply H; assumption | apply H0, up_sub_ext; assumption].
   - f_equal; [apply H; assumption | apply upn_sub_ext; assumption].
@@ -1589,7 +1220,6 @@ Proof.
       [ apply H; assumption
       | f_equal; [apply H0, upn_sub_ext; assumption | apply H1, up_sub_ext, upn_sub_ext; assumption]
       | apply H2, upn_sub_ext, up_sub_ext, upn_sub_ext; assumption ].
-  - f_equal; apply H; assumption.
   - f_equal; apply H; assumption.
 Qed.
 
@@ -1606,7 +1236,7 @@ Proof.
   refine (tm_ind_mut
     (fun t => forall sigma, norm_pi t -> (forall y, sigma y = TBVar [] y) -> subst_idx sigma t = t)
     (fun ts => forall sigma, norm_pi_tele ts -> (forall y, sigma y = TBVar [] y) -> subst_idx_tele sigma ts = ts)
-    _ _ _ _ _ _ _ _ _ _); intros; simpl in *; fold_all; fold subst_idx_tele in *.
+    _ _ _ _ _ _ _ _ _); intros; simpl in *; fold_all; fold subst_idx_tele in *.
   - reflexivity.
   - destruct H1; f_equal; [apply H; assumption | apply H0; [assumption | intros [|z]; simpl; [reflexivity | rewrite H2; reflexivity]]].
   - rewrite (upn_sub_id (length phi) sigma H1), H by assumption; simpl; rewrite app_nil_r; reflexivity.
@@ -1621,7 +1251,6 @@ Proof.
     rewrite (H _ Hphi H4), (H0 _ Ha (upn_sub_id _ _ H4)), (H1 _ Hpsi Hs2), (H2 _ Hb (upn_sub_id _ _ Hs2)).
     apply mk_pi_eq_TPi; exact Hnp.
   - destruct H1; f_equal; apply H; assumption.
-  - destruct H1; f_equal; apply H; assumption.
 Qed.
 
 Theorem ren_subst_idx : forall t xi sigma,
@@ -1630,7 +1259,7 @@ Proof.
   refine (tm_ind_mut
     (fun t => forall xi sigma, ren_idx xi (subst_idx sigma t) = subst_idx (fun y => ren_idx xi (sigma y)) t)
     (fun ts => forall xi sigma, ren_idx_tele xi (subst_idx_tele sigma ts) = subst_idx_tele (fun y => ren_idx xi (sigma y)) ts)
-    _ _ _ _ _ _ _ _ _ _); intros; simpl; fold_lem ren_idx_tele_fold; fold subst_idx_tele in *.
+    _ _ _ _ _ _ _ _ _); intros; simpl; fold_lem ren_idx_tele_fold; fold subst_idx_tele in *.
   - reflexivity.
   - rewrite H, H0; f_equal; apply subst_idx_tele_ext; intros [|y]; simpl; [reflexivity | rewrite !ren_idx_comp; reflexivity].
   - rewrite ren_idx_tconcat, subst_idx_tele_length, H, upn_ren_sub_comp; reflexivity.
@@ -1647,7 +1276,6 @@ Proof.
     + apply subst_idx_ext; intros y; rewrite upn_ren_sub_comp.
       apply upn_sub_ext; rewrite <- !upn_sub_S, <- ?upn_ren_S; apply (upn_ren_sub_comp (S (length phi))).
   - f_equal; apply H.
-  - f_equal; apply H.
 Qed.
 
 Theorem subst_ren_idx : forall t xi sigma,
@@ -1656,7 +1284,7 @@ Proof.
   refine (tm_ind_mut
     (fun t => forall xi sigma, subst_idx sigma (ren_idx xi t) = subst_idx (fun y => sigma (xi y)) t)
     (fun ts => forall xi sigma, subst_idx_tele sigma (ren_idx_tele xi ts) = subst_idx_tele (fun y => sigma (xi y)) ts)
-    _ _ _ _ _ _ _ _ _ _); intros; simpl; fold_lem ren_idx_tele_fold; fold subst_idx_tele in *;
+    _ _ _ _ _ _ _ _ _); intros; simpl; fold_lem ren_idx_tele_fold; fold subst_idx_tele in *;
     rewrite ?ren_idx_tele_length.
   - reflexivity.
   - rewrite H, H0; f_equal; apply subst_idx_tele_ext; intros [|y]; reflexivity.
@@ -1671,7 +1299,6 @@ Proof.
       * apply subst_idx_tele_ext; rewrite <- !upn_sub_S, <- ?upn_ren_S; apply (upn_sub_ren_comp (S (length phi))).
     + apply subst_idx_ext; intros y; rewrite upn_sub_ren_comp.
       apply upn_sub_ext; rewrite <- !upn_sub_S, <- ?upn_ren_S; apply (upn_sub_ren_comp (S (length phi))).
-  - f_equal; apply H.
   - f_equal; apply H.
 Qed.
 
@@ -1690,7 +1317,7 @@ Proof.
   refine (tm_ind_mut
     (fun t => forall sigma tau, subst_idx tau (subst_idx sigma t) = subst_idx (fun y => subst_idx tau (sigma y)) t)
     (fun ts => forall sigma tau, subst_idx_tele tau (subst_idx_tele sigma ts) = subst_idx_tele (fun y => subst_idx tau (sigma y)) ts)
-    _ _ _ _ _ _ _ _ _ _); intros; simpl; fold subst_idx_tele in *.
+    _ _ _ _ _ _ _ _ _); intros; simpl; fold subst_idx_tele in *.
   - reflexivity.
   - rewrite H, H0; f_equal; apply subst_idx_tele_ext; intros [|y]; simpl;
       [reflexivity | rewrite subst_ren_idx, ren_subst_idx; reflexivity].
@@ -1708,7 +1335,6 @@ Proof.
     + apply subst_idx_ext; intros y; rewrite upn_sub_sub_comp.
       apply upn_sub_ext; rewrite <- !upn_sub_S, <- ?upn_ren_S; apply (upn_sub_sub_comp (S (length phi))).
   - f_equal; apply H.
-  - f_equal; apply H.
 Qed.
 
 Lemma upn_sub_norm_pi : forall n sigma,
@@ -1724,7 +1350,7 @@ Proof.
   refine (tm_ind_mut
     (fun t => forall sigma, norm_pi t -> (forall y, norm_pi (sigma y)) -> norm_pi (subst_idx sigma t))
     (fun ts => forall sigma, norm_pi_tele ts -> (forall y, norm_pi (sigma y)) -> norm_pi_tele (subst_idx_tele sigma ts))
-    _ _ _ _ _ _ _ _ _ _); intros; simpl in *; fold_all; fold subst_idx_tele in *.
+    _ _ _ _ _ _ _ _ _); intros; simpl in *; fold_all; fold subst_idx_tele in *.
   - exact I.
   - destruct H1; split; [apply H; assumption | apply H0; [assumption | apply (upn_sub_norm_pi 1); assumption]].
   - apply norm_pi_tconcat; [apply H; assumption | apply upn_sub_norm_pi; assumption].
@@ -1739,7 +1365,6 @@ Proof.
     + apply H; assumption.
     + simpl; split; [apply H0; [| apply upn_sub_norm_pi] | apply H1; [| rewrite <- upn_sub_S; apply (upn_sub_norm_pi (S (length phi)))]]; assumption.
     + apply H2; [exact Hb | apply (upn_sub_norm_pi (length psi)); rewrite <- upn_sub_S; apply (upn_sub_norm_pi (S (length phi))); exact H4].
-  - destruct H1; split; [apply H; assumption | assumption].
   - destruct H1; split; [apply H; assumption | assumption].
 Qed.
 
@@ -1760,7 +1385,6 @@ Proof.
   - tauto.
   - replace (length phi + length phi0 + n) with (length phi0 + (length phi + n)) by lia; tauto.
   - replace (length phi + length phi0 + n) with (length phi0 + (length phi + n)) by lia; tauto.
-  - tauto.
   - tauto.
 Qed.
 
@@ -1802,7 +1426,7 @@ Proof.
   refine (tm_ind_mut
     (fun t => forall n m sigma, lc_at n t -> (forall y, y < n -> lc_at m (sigma y)) -> lc_at m (subst_idx sigma t))
     (fun ts => forall n m sigma, lc_at_tele n ts -> (forall y, y < n -> lc_at m (sigma y)) -> lc_at_tele m (subst_idx_tele sigma ts))
-    _ _ _ _ _ _ _ _ _ _); intros; simpl in *; fold_all; fold subst_idx_tele in *.
+    _ _ _ _ _ _ _ _ _); intros; simpl in *; fold_all; fold subst_idx_tele in *.
   - exact I.
   - destruct H1 as [Hu Hus]; split; [eapply H; eauto |].
     eapply H0; [exact Hus | apply (upn_sub_lc_at 1 n m); exact H2].
@@ -1825,7 +1449,6 @@ Proof.
       replace (S (length psi + (length phi + n))) with (length psi + S (length phi + n)) in Hb by lia.
       eapply H2; [exact Hb | apply upn_sub_lc_at; rewrite <- upn_sub_S; apply (upn_sub_lc_at (S (length phi)) n m); exact H4].
   - destruct H1; split; [eapply H; eauto | assumption].
-  - destruct H1 as [Hphi [Hlc Hpf]]; repeat split; [eapply H; eauto | exact Hlc | exact Hpf].
 Qed.
 
 Lemma lvl_below_tele_app : forall i u v,
@@ -1866,7 +1489,7 @@ Proof.
   refine (tm_ind_mut
     (fun t => forall i sigma, lvl_below i t -> (forall y, lvl_below i (sigma y)) -> lvl_below i (subst_idx sigma t))
     (fun ts => forall i sigma, lvl_below_tele i ts -> (forall y, lvl_below i (sigma y)) -> lvl_below_tele i (subst_idx_tele sigma ts))
-    _ _ _ _ _ _ _ _ _ _); intros; simpl in *; fold_all; fold subst_idx_tele in *.
+    _ _ _ _ _ _ _ _ _); intros; simpl in *; fold_all; fold subst_idx_tele in *.
   - exact I.
   - destruct H1; split; [eapply H; eauto | eapply H0; [eassumption | apply (upn_sub_lvl_below 1); assumption]].
   - apply lvl_below_tconcat; [eapply H; eauto | apply upn_sub_lvl_below; assumption].
@@ -1884,15 +1507,9 @@ Proof.
       eapply H1; [exact Hpsi | rewrite <- upn_sub_S; apply (upn_sub_lvl_below (S (length phi))); auto].
     + eapply H2; [exact Hb | apply upn_sub_lvl_below; rewrite <- upn_sub_S; apply (upn_sub_lvl_below (S (length phi))); auto].
   - destruct H1; split; [eapply H; eauto | assumption].
-  - destruct H1; split; [eapply H; eauto | assumption].
 Qed.
 
-(** Bridge between [sub_idx p k] and [subst_idx (single_sub p k)]. *)
-Definition single_sub (p : tm) (k : nat) (y : nat) : tm :=
-  if Nat.ltb y k then TBVar [] y
-  else if Nat.eqb y k then lift_idx k 0 p
-  else TBVar [] (y - 1).
-
+(** Substitution at a single index under binders. *)
 Lemma up_sub_single_sub : forall p k y,
   up_sub (single_sub p k) y = single_sub p (S k) y.
 Proof.
@@ -1905,7 +1522,7 @@ Proof.
   change (Nat.eqb (S y) (S k)) with (Nat.eqb y k).
   destruct (Nat.ltb y k) eqn:E1; [reflexivity |].
   destruct (Nat.eqb y k) eqn:Eq.
-  - rewrite !lift_idx_eq_ren_idx, ren_idx_comp.
+  - unfold lift_idx; rewrite ren_idx_comp.
     apply ren_idx_ext; intros z; unfold lift_ren; simpl; lia.
   - apply Nat.ltb_ge in E1; apply Nat.eqb_neq in Eq.
     simpl; f_equal; lia.
@@ -1919,42 +1536,20 @@ Proof.
   apply up_sub_ext, IH.
 Qed.
 
-Lemma sub_idx_eq_subst_idx : forall p t k,
-  sub_idx p k t = subst_idx (single_sub p k) t.
-Proof.
-  intros p.
-  refine (tm_ind_mut
-    (fun t => forall k, sub_idx p k t = subst_idx (single_sub p k) t)
-    (fun ts => forall k, sub_idx_tele p k ts = subst_idx_tele (single_sub p k) ts)
-    _ _ _ _ _ _ _ _ _ _); intros; simpl; fold_all; fold subst_idx_tele in *.
-  - reflexivity.
-  - rewrite H, H0; f_equal; symmetry; apply subst_idx_tele_ext, up_sub_single_sub.
-  - rewrite H, upn_sub_single_sub; unfold single_sub.
-    destruct (Nat.ltb y (length phi + k)); [simpl; rewrite app_nil_r; reflexivity |].
-    destruct (Nat.eqb y (length phi + k)); [reflexivity | simpl; rewrite app_nil_r; reflexivity].
-  - f_equal; apply H.
-  - rewrite H, H0, H1; f_equal; symmetry; apply subst_idx_ext, upn_sub_single_sub.
-  - f_equal; apply H.
-  - rewrite H, H0; f_equal; symmetry; apply subst_idx_ext, upn_sub_single_sub.
-  - rewrite H, H0, H1, H2; f_equal.
-    + f_equal.
-      * symmetry; apply subst_idx_ext, upn_sub_single_sub.
-      * symmetry; apply subst_idx_tele_ext; intros y.
-        rewrite <- up_sub_single_sub; apply up_sub_ext, upn_sub_single_sub.
-    + symmetry; apply subst_idx_ext; intros y.
-      replace (S (length psi + (length phi + k))) with (length psi + S (length phi + k)) by lia.
-      rewrite <- upn_sub_single_sub; apply upn_sub_ext; intros z.
-      rewrite <- up_sub_single_sub; apply up_sub_ext, upn_sub_single_sub.
-  - f_equal; apply H.
-  - f_equal; apply H.
-Qed.
-
 (** *** Single-variable index operations *)
+
+Lemma sub_idx_tele_cons p k a phi :
+  sub_idx_tele p k (a :: phi) = sub_idx p k a :: sub_idx_tele p (S k) phi.
+Proof. unfold sub_idx_tele; simpl; f_equal; apply subst_idx_tele_ext, up_sub_single_sub. Qed.
+
+Lemma sub_idx_under n p k t :
+  subst_idx (upn_sub n (single_sub p k)) t = sub_idx p (n + k) t.
+Proof. apply subst_idx_ext, upn_sub_single_sub. Qed.
 
 Lemma norm_pi_sub_idx p t k :
   norm_pi p -> norm_pi t -> norm_pi (sub_idx p k t).
 Proof.
-  intros P T; rewrite sub_idx_eq_subst_idx; apply norm_pi_subst_idx; [exact T|].
+  intros P T; unfold sub_idx; apply norm_pi_subst_idx; [exact T|].
   intros y; unfold single_sub; destruct (y <? k), (Nat.eqb y k);
     simpl; auto using norm_pi_lift_idx.
 Qed.
@@ -1962,32 +1557,26 @@ Qed.
 Lemma norm_pi_tele_sub_idx : forall p k ts,
   norm_pi p -> norm_pi_tele ts -> norm_pi_tele (sub_idx_tele p k ts).
 Proof.
-  intros p k ts; revert k; induction ts as [|u us IH]; intros k Hp Hts; simpl in *; [exact I |].
-  destruct Hts; split; [apply norm_pi_sub_idx; assumption | apply IH; assumption].
+  intros p k ts; revert k; induction ts as [|a ts IH]; intros k P T; [exact I|].
+  rewrite sub_idx_tele_cons; destruct T; split; auto using norm_pi_sub_idx.
 Qed.
 
 Lemma norm_pi_apply_at : forall m p,
   norm_pi m -> norm_pi p -> norm_pi (apply_at m p).
 Proof.
   induction m using tm_ind; intros q Hm Hq; destruct phi as [|hd tl];
-    try (exact Hm);
+    try exact Hm;
     try (cbn [apply_at]; apply norm_pi_sub_idx; [exact Hq | simpl in *; fold_all; tauto]).
-  - simpl in Hm |- *; fold_all; destruct Hm as [_ Hl].
+  - simpl in Hm |- *; destruct Hm as [_ N].
     destruct q; try (apply IHm; assumption).
-    destruct phi; [simpl in *; fold_all; split; [exact I | apply IHm; tauto] | apply IHm; assumption].
-  - simpl in Hm |- *; fold_all; destruct Hm as [[_ Hpsi] Hl].
-    split; [apply norm_pi_tele_sub_idx; assumption | exact Hl].
-  - simpl in Hm |- *; fold_all; destruct Hm as [_ Hc].
-    destruct q; try (apply IHm; assumption).
-    destruct phi; [simpl in *; fold_all; split; [exact I | apply IHm; tauto] | apply IHm; assumption].
-  - simpl in Hm |- *; fold_all; destruct Hm as [[_ Hpsi] Hc].
-    split; [apply norm_pi_tele_sub_idx; assumption | exact Hc].
+    destruct phi; [|apply IHm; assumption].
+    destruct (seal_mode_eqb m m1); simpl in *; auto; split; [exact I | apply IHm; tauto].
 Qed.
 
 Theorem sub_idx_lift_cancel : forall e p k,
   norm_pi e -> sub_idx p k (lift_idx 1 k e) = e.
 Proof.
-  intros e p k Hn; rewrite lift_idx_eq_ren_idx, sub_idx_eq_subst_idx, subst_ren_idx.
+  intros e p k Hn; unfold lift_idx, sub_idx; rewrite subst_ren_idx.
   apply subst_idx_id; [exact Hn |].
   intros y; unfold single_sub, lift_ren.
   destruct (Nat.ltb y k) eqn:E; [rewrite E; reflexivity |].
@@ -2000,14 +1589,14 @@ Qed.
 Theorem sub_idx_bvar0_lift1 : forall e k,
   norm_pi e -> sub_idx (TBVar [] 0) k (lift_idx 1 (S k) e) = e.
 Proof.
-  intros e k Hn; rewrite lift_idx_eq_ren_idx, sub_idx_eq_subst_idx, subst_ren_idx.
+  intros e k Hn; unfold lift_idx, sub_idx; rewrite subst_ren_idx.
   apply subst_idx_id; [exact Hn |].
   intros y; unfold single_sub, lift_ren.
   destruct (Nat.ltb y (S k)) eqn:E.
   - apply Nat.ltb_lt in E.
     destruct (Nat.ltb y k) eqn:E1; [reflexivity |].
     apply Nat.ltb_ge in E1; assert (y = k) by lia; subst y.
-    rewrite Nat.eqb_refl; simpl; f_equal; lia.
+    rewrite Nat.eqb_refl; unfold lift_idx; simpl; unfold lift_ren; simpl; f_equal; lia.
   - apply Nat.ltb_ge in E.
     assert (Nat.ltb (y + 1) k = false) as E1 by (apply Nat.ltb_ge; lia).
     assert (Nat.eqb (y + 1) k = false) as E2 by (apply Nat.eqb_neq; lia).
@@ -2028,10 +1617,10 @@ Lemma lift_idx_sub_idx_ge : forall q m p c k,
   lift_idx m c (sub_idx p k q) = sub_idx p (m + k) (lift_idx m c q).
 Proof.
   intros q m p c k Hck.
-  rewrite !lift_idx_eq_ren_idx, !sub_idx_eq_subst_idx, ren_subst_idx, subst_ren_idx.
+  unfold lift_idx, sub_idx; rewrite ren_subst_idx, subst_ren_idx.
   apply subst_idx_ext; intros y; unfold single_sub, lift_ren.
   index_cases.
-  fold (lift_ren m c); rewrite <- lift_idx_eq_ren_idx, lift_idx_comp by lia; f_equal; lia.
+  rewrite (Nat.add_comm m k); apply lift_idx_comp; lia.
 Qed.
 
 Lemma lift_idx_sub_idx_le : forall q m p d k,
@@ -2039,11 +1628,11 @@ Lemma lift_idx_sub_idx_le : forall q m p d k,
   sub_idx (lift_idx m d p) k (lift_idx m (S (d + k)) q).
 Proof.
   intros q m p d k.
-  rewrite !sub_idx_eq_subst_idx.
-  rewrite (lift_idx_eq_ren_idx m _ (d + k)), (lift_idx_eq_ren_idx m _ (S (d + k))).
+  unfold sub_idx.
+  unfold lift_idx at 1 3.
   rewrite ren_subst_idx, subst_ren_idx.
   apply subst_idx_ext; intros y; unfold single_sub, lift_ren; index_cases.
-  fold (lift_ren m (d + k)); rewrite <- lift_idx_eq_ren_idx.
+  fold (lift_ren m (d + k)) (lift_idx m (d + k)).
   replace (d + k) with (k + d) by lia.
   apply lift_idx_comm; lia.
 Qed.
@@ -2054,23 +1643,22 @@ Theorem sub_idx_sub_idx : forall q p1 p2 d k,
   sub_idx (sub_idx p2 d p1) k (sub_idx p2 (S (d + k)) q).
 Proof.
   intros q p1 p2 d k Hn2.
-  rewrite (sub_idx_eq_subst_idx p1 q k), (sub_idx_eq_subst_idx p2 _ (d + k)),
-          (sub_idx_eq_subst_idx p2 q (S (d + k))), (sub_idx_eq_subst_idx (sub_idx p2 d p1) _ k).
+  unfold sub_idx at 1 2 3 5.
   rewrite !subst_subst_idx.
   apply subst_idx_ext; intros y; unfold single_sub; index_cases.
-  - fold (single_sub p2 (d + k)); rewrite <- sub_idx_eq_subst_idx.
+  - fold (single_sub p2 (d + k)) (sub_idx p2 (d + k)).
     replace (d + k) with (k + d) by lia.
     symmetry; apply lift_idx_sub_idx_ge; lia.
-  - fold (single_sub (sub_idx p2 d p1) k); rewrite <- sub_idx_eq_subst_idx.
+  - fold (single_sub (sub_idx p2 d p1) k) (sub_idx (sub_idx p2 d p1) k).
     replace (S (d + k)) with ((d + k) + 1) by lia.
     rewrite <- (lift_idx_comp p2 (d + k) 1 0 k) by lia.
-    rewrite sub_idx_lift_cancel by (apply norm_pi_lift_idx; exact Hn2); reflexivity.
+    symmetry; apply sub_idx_lift_cancel, norm_pi_lift_idx; exact Hn2.
 Qed.
 
 Lemma lc_at_sub_idx : forall p k n q,
   k <= n -> lc_at (n - k) p -> lc_at (S n) q -> lc_at n (sub_idx p k q).
 Proof.
-  intros p k n q Hkn Hp Hq; rewrite sub_idx_eq_subst_idx.
+  intros p k n q Hkn Hp Hq; unfold sub_idx.
   eapply lc_at_subst_idx; [exact Hq |].
   intros y Hy; unfold single_sub.
   destruct (Nat.ltb y k) eqn:E1; [apply Nat.ltb_lt in E1; simpl; split; [exact I | lia] |].
@@ -2082,66 +1670,29 @@ Qed.
 Lemma lvl_below_sub_idx : forall i p k q,
   lvl_below i p -> lvl_below i q -> lvl_below i (sub_idx p k q).
 Proof.
-  intros i p k q Hp Hq; rewrite sub_idx_eq_subst_idx.
+  intros i p k q Hp Hq; unfold sub_idx.
   apply lvl_below_subst_idx; [exact Hq |].
   intros y; unfold single_sub.
   destruct (Nat.ltb y k); [exact I |].
   destruct (Nat.eqb y k); [apply lvl_below_lift_idx; exact Hp | exact I].
 Qed.
 
-(** *** 3. General Parallel Level Substitution [subst_lvl_par] & Cross-Axis Commutation *)
-
-Fixpoint subst_lvl_par (rho : D -> tm) (q : tm) : tm :=
-  let fix go (ts : list tm) : list tm :=
-    match ts with
-    | [] => []
-    | u :: us => subst_lvl_par rho u :: go us
-    end
-  in
-  match q with
-  | TBVar theta y => TBVar (go theta) y
-  | TFVar theta x => tconcat (go theta) (rho x)
-  | TApp theta m p => TApp (go theta) (subst_lvl_par rho m) (subst_lvl_par rho p)
-  | TLvl theta l => TLvl (go theta) l
-  | TUOp theta op u => TUOp (go theta) op (subst_lvl_par rho u)
-  | TPi theta a psi b =>
-      mk_pi (go theta) (subst_lvl_par rho a :: go psi) (subst_lvl_par rho b)
-  | TLc theta l => TLc (go theta) (subst_lvl_par rho l)
-  | TUnbox theta c => TUnbox (go theta) c
-  end.
-
-Fixpoint subst_lvl_par_tele (rho : D -> tm) (ts : list tm) : list tm :=
-  match ts with
-  | [] => []
-  | u :: us => subst_lvl_par rho u :: subst_lvl_par_tele rho us
-  end.
-
-Lemma subst_lvl_par_tele_fold : forall rho ts,
-  (fix go (l : list tm) : list tm :=
-    match l with [] => [] | u :: us => subst_lvl_par rho u :: go us end) ts
-  = subst_lvl_par_tele rho ts.
-Proof.
-  intros rho ts; induction ts as [|u us IH]; simpl; [reflexivity | f_equal; exact IH].
-Qed.
+(** *** General Parallel Level Substitution [subst_lvl_par] & Cross-Axis Commutation *)
 
 Lemma subst_lvl_par_tele_length : forall rho ts,
   length (subst_lvl_par_tele rho ts) = length ts.
-Proof.
-  intros rho ts; induction ts as [|u us IH]; simpl; [reflexivity | f_equal; exact IH].
-Qed.
+Proof. intros; apply length_map. Qed.
 
 Lemma subst_lvl_par_tele_app : forall rho u v,
   subst_lvl_par_tele rho (u ++ v) = subst_lvl_par_tele rho u ++ subst_lvl_par_tele rho v.
-Proof.
-  intros rho u v; induction u as [|a u IH]; simpl; [reflexivity | f_equal; exact IH].
-Qed.
+Proof. intros; apply map_app. Qed.
 
 Lemma subst_lvl_par_tconcat : forall rho phi b,
   subst_lvl_par rho (tconcat phi b) =
-  tconcat (subst_lvl_par_tele rho phi) (subst_lvl_par rho b).
+  tconcat (map (subst_lvl_par rho) phi) (subst_lvl_par rho b).
 Proof.
-  intros rho phi []; simpl; fold_lem subst_lvl_par_tele_fold;
-    rewrite ?subst_lvl_par_tele_app.
+  intros rho phi []; simpl;
+    rewrite ?map_app.
   - reflexivity.
   - rewrite tconcat_assoc; reflexivity.
   - reflexivity.
@@ -2149,19 +1700,18 @@ Proof.
   - reflexivity.
   - rewrite tconcat_mk_pi; reflexivity.
   - reflexivity.
-  - reflexivity.
 Qed.
 
 Lemma subst_lvl_par_mk_pi : forall rho phi psi b,
   subst_lvl_par rho (mk_pi phi psi b) =
-  mk_pi (subst_lvl_par_tele rho phi) (subst_lvl_par_tele rho psi) (subst_lvl_par rho b).
+  mk_pi (map (subst_lvl_par rho) phi) (map (subst_lvl_par rho) psi) (subst_lvl_par rho b).
 Proof.
   intros rho phi [|a psi'] b.
   - unfold mk_pi; simpl; apply subst_lvl_par_tconcat.
-  - unfold mk_pi at 1; destruct b; try (simpl; fold_lem subst_lvl_par_tele_fold; reflexivity).
-    destruct phi0; [| simpl; fold_lem subst_lvl_par_tele_fold; reflexivity].
-    simpl; fold_lem subst_lvl_par_tele_fold.
-    rewrite mk_pi_assoc; simpl; rewrite subst_lvl_par_tele_app; reflexivity.
+  - unfold mk_pi at 1; destruct b; try (simpl; reflexivity).
+    destruct phi0; [| simpl; reflexivity].
+    simpl.
+    rewrite mk_pi_assoc; simpl; rewrite map_app; reflexivity.
 Qed.
 
 Lemma upn_ren_fixed n k xi :
@@ -2186,7 +1736,7 @@ Proof.
   refine (tm_ind_mut
     (fun t => forall k xi, lc_at k t -> (forall y, y < k -> xi y = y) -> ren_idx xi t = t)
     (fun ts => forall k xi, lc_at_tele k ts -> (forall y, y < k -> xi y = y) -> ren_idx_tele xi ts = ts)
-    _ _ _ _ _ _ _ _ _ _); intros; simpl in *; fold_all; fold_lem ren_idx_tele_fold.
+    _ _ _ _ _ _ _ _ _); intros; simpl in *; fold_all; fold_lem ren_idx_tele_fold.
   - reflexivity.
   - destruct H1 as [Hu Hus]; f_equal; [eapply H; eauto |].
     eapply H0; [exact Hus | intros [|z] Hz; simpl; [reflexivity | f_equal; apply H2; lia]].
@@ -2208,7 +1758,6 @@ Proof.
     replace (S (length psi + (length phi + k))) with (length psi + S (length phi + k)) by lia.
     apply upn_ren_fixed, Hup2.
   - destruct H1; f_equal; eapply H; eauto.
-  - destruct H1; f_equal; eapply H; eauto.
 Qed.
 
 Lemma subst_idx_lc_id : forall q k s,
@@ -2217,7 +1766,7 @@ Proof.
   refine (tm_ind_mut
     (fun q => forall k s, norm_pi q -> lc_at k q -> (forall y, y < k -> s y = TBVar [] y) -> subst_idx s q = q)
     (fun ts => forall k s, norm_pi_tele ts -> lc_at_tele k ts -> (forall y, y < k -> s y = TBVar [] y) -> subst_idx_tele s ts = ts)
-    _ _ _ _ _ _ _ _ _ _); intros; simpl in *; fold_all; fold subst_idx_tele in *.
+    _ _ _ _ _ _ _ _ _); intros; simpl in *; fold_all; fold subst_idx_tele in *.
   - reflexivity.
   - destruct H1, H2; f_equal; [eapply H; eauto |].
     eapply H0; [assumption | eassumption | intros [|z] Hz; simpl; [reflexivity | rewrite H3 by lia; reflexivity]].
@@ -2240,7 +1789,6 @@ Proof.
     rewrite (H _ _ Hn1 Hl1 H5), (H0 _ _ Hn2 Hl2 Hup1), (H1 _ _ Hn3 Hl3 Hup2), (H2 _ _ Hn4 Hl4 Hup3).
     apply mk_pi_eq_TPi; exact Hnp.
   - destruct H1, H2; f_equal; eapply H; eauto.
-  - destruct H1, H2; f_equal; eapply H; eauto.
 Qed.
 
 Lemma subst_idx_lc0_id t sigma :
@@ -2249,34 +1797,156 @@ Proof. intros; eapply subst_idx_lc_id; eauto; lia. Qed.
 
 Lemma lift_idx_zero c t : lift_idx 0 c t = t.
 Proof.
-  rewrite lift_idx_eq_ren_idx; apply ren_idx_id; unfold lift_ren.
+  unfold lift_idx; apply ren_idx_id; unfold lift_ren.
   intros y; destruct (y <? c); lia.
 Qed.
 
 Theorem lift_idx_lc_id t n m c :
   lc_at n t -> n <= c -> lift_idx m c t = t.
 Proof.
-  intros H L; rewrite lift_idx_eq_ren_idx; eapply ren_idx_lc_id; [exact H |].
+  intros H L; unfold lift_idx; eapply ren_idx_lc_id; [exact H |].
   intros y Hy; unfold lift_ren; destruct (Nat.ltb_spec0 y c); lia.
 Qed.
 
 Theorem sub_idx_lc_id q n p k :
   norm_pi q -> lc_at n q -> n <= k -> sub_idx p k q = q.
 Proof.
-  intros N H L; rewrite sub_idx_eq_subst_idx; eapply subst_idx_lc_id; [exact N | exact H |].
+  intros N H L; unfold sub_idx; eapply subst_idx_lc_id; [exact N | exact H |].
   intros y Hy; unfold single_sub; destruct (Nat.ltb_spec0 y k); [reflexivity|lia].
 Qed.
 
-Theorem shift_lvl_ren_idx_comm : forall (r : Z) (t : tm) (xi : nat -> nat),
-  shift_lvl r (ren_idx xi t) = ren_idx xi (shift_lvl r t).
+(** *** Distribution of single-coordinate operations over telescopes and products *)
+
+Lemma lift_idx_tele_length : forall m c ts,
+  length (lift_idx_tele m c ts) = length ts.
+Proof. intros; apply ren_idx_tele_length. Qed.
+
+Lemma lift_idx_tele_app : forall m c u v,
+  lift_idx_tele m c (u ++ v) = lift_idx_tele m c u ++ lift_idx_tele m (length u + c) v.
+Proof.
+  intros; unfold lift_idx_tele; rewrite ren_idx_tele_app; f_equal; apply ren_idx_tele_ext, upn_ren_lift_ren.
+Qed.
+
+Lemma lift_idx_tconcat : forall m c phi b,
+  lift_idx m c (tconcat phi b) =
+  tconcat (lift_idx_tele m c phi) (lift_idx m (length phi + c) b).
+Proof.
+  intros; unfold lift_idx, lift_idx_tele; rewrite ren_idx_tconcat; f_equal; apply ren_idx_ext, upn_ren_lift_ren.
+Qed.
+
+Lemma lift_idx_mk_pi : forall m c phi psi b,
+  lift_idx m c (mk_pi phi psi b) =
+  mk_pi (lift_idx_tele m c phi)
+        (lift_idx_tele m (length phi + c) psi)
+        (lift_idx m (length psi + (length phi + c)) b).
+Proof.
+  intros; unfold lift_idx, lift_idx_tele; rewrite ren_idx_mk_pi; f_equal.
+  - apply ren_idx_tele_ext, upn_ren_lift_ren.
+  - apply ren_idx_ext; intro y; rewrite <- upn_ren_lift_ren.
+    apply upn_ren_ext, upn_ren_lift_ren.
+Qed.
+
+Lemma sub_idx_tele_length : forall p k ts,
+  length (sub_idx_tele p k ts) = length ts.
+Proof. intros; apply subst_idx_tele_length. Qed.
+
+Lemma sub_idx_tele_app : forall p k u v,
+  sub_idx_tele p k (u ++ v) = sub_idx_tele p k u ++ sub_idx_tele p (length u + k) v.
+Proof.
+  intros; unfold sub_idx_tele; rewrite subst_idx_tele_app; f_equal; apply subst_idx_tele_ext, upn_sub_single_sub.
+Qed.
+
+Lemma sub_idx_tconcat : forall p k phi b,
+  sub_idx p k (tconcat phi b) =
+  tconcat (sub_idx_tele p k phi) (sub_idx p (length phi + k) b).
+Proof.
+  intros; unfold sub_idx, sub_idx_tele; rewrite subst_idx_tconcat; f_equal; apply subst_idx_ext, upn_sub_single_sub.
+Qed.
+
+Lemma sub_idx_mk_pi : forall p k phi psi b,
+  sub_idx p k (mk_pi phi psi b) =
+  mk_pi (sub_idx_tele p k phi)
+        (sub_idx_tele p (length phi + k) psi)
+        (sub_idx p (length psi + (length phi + k)) b).
+Proof.
+  intros; unfold sub_idx, sub_idx_tele; rewrite subst_idx_mk_pi; f_equal.
+  - apply subst_idx_tele_ext, upn_sub_single_sub.
+  - apply subst_idx_ext; intro y; rewrite <- upn_sub_single_sub.
+    apply upn_sub_ext, upn_sub_single_sub.
+Qed.
+
+Lemma sub_lvl_tele_length : forall p x ts,
+  length (sub_lvl_tele p x ts) = length ts.
+Proof. intros; apply subst_lvl_par_tele_length. Qed.
+
+Lemma sub_lvl_tele_app : forall p x u v,
+  sub_lvl_tele p x (u ++ v) = sub_lvl_tele p x u ++ sub_lvl_tele p x v.
+Proof. intros; apply subst_lvl_par_tele_app. Qed.
+
+Lemma sub_lvl_tconcat : forall p x phi b,
+  sub_lvl p x (tconcat phi b) =
+  tconcat (sub_lvl_tele p x phi) (sub_lvl p x b).
+Proof. intros; apply subst_lvl_par_tconcat. Qed.
+
+Lemma sub_lvl_mk_pi : forall p x phi psi b,
+  sub_lvl p x (mk_pi phi psi b) =
+  mk_pi (sub_lvl_tele p x phi) (sub_lvl_tele p x psi) (sub_lvl p x b).
+Proof. intros; apply subst_lvl_par_mk_pi. Qed.
+
+Lemma shift_lvl_tele_length : forall k ts,
+  length (shift_lvl_tele k ts) = length ts.
+Proof. intros; apply ren_lvl_tele_length. Qed.
+
+Lemma shift_lvl_tele_app : forall k u v,
+  shift_lvl_tele k (u ++ v) = shift_lvl_tele k u ++ shift_lvl_tele k v.
+Proof. intros; apply ren_lvl_tele_app. Qed.
+
+Lemma shift_lvl_tconcat : forall k phi b,
+  shift_lvl k (tconcat phi b) = tconcat (shift_lvl_tele k phi) (shift_lvl k b).
+Proof. intros; apply ren_lvl_tconcat. Qed.
+
+Lemma shift_lvl_mk_pi : forall k phi psi b,
+  shift_lvl k (mk_pi phi psi b) =
+  mk_pi (shift_lvl_tele k phi) (shift_lvl_tele k psi) (shift_lvl k b).
+Proof. intros; apply ren_lvl_mk_pi. Qed.
+
+Lemma lift_lvl_tele_length : forall r x ts,
+  length (lift_lvl_tele r x ts) = length ts.
+Proof. intros; apply ren_lvl_tele_length. Qed.
+
+Lemma lift_lvl_tele_app : forall r x u v,
+  lift_lvl_tele r x (u ++ v) = lift_lvl_tele r x u ++ lift_lvl_tele r x v.
+Proof. intros; apply ren_lvl_tele_app. Qed.
+
+Lemma lift_lvl_tconcat : forall r x phi b,
+  lift_lvl r x (tconcat phi b) = tconcat (lift_lvl_tele r x phi) (lift_lvl r x b).
+Proof. intros; apply ren_lvl_tconcat. Qed.
+
+Lemma lift_lvl_mk_pi : forall r x phi psi b,
+  lift_lvl r x (mk_pi phi psi b) =
+  mk_pi (lift_lvl_tele r x phi) (lift_lvl_tele r x psi) (lift_lvl r x b).
+Proof. intros; apply ren_lvl_mk_pi. Qed.
+
+(** *** Commutation between axes *)
+
+Theorem ren_lvl_ren_idx_comm : forall (r : D -> D) (t : tm) (xi : nat -> nat),
+  ren_lvl r (ren_idx xi t) = ren_idx xi (ren_lvl r t).
 Proof.
   intros r.
   refine (tm_ind_mut
-    (fun t => forall xi, shift_lvl r (ren_idx xi t) = ren_idx xi (shift_lvl r t))
-    (fun ts => forall xi, shift_lvl_tele r (ren_idx_tele xi ts) = ren_idx_tele xi (shift_lvl_tele r ts))
-    _ _ _ _ _ _ _ _ _ _); intros; simpl; fold_all; fold_lem ren_idx_tele_fold;
-    rewrite ?shift_lvl_tele_length; f_equal; auto.
+    (fun t => forall xi, ren_lvl r (ren_idx xi t) = ren_idx xi (ren_lvl r t))
+    (fun ts => forall xi, map (ren_lvl r) (ren_idx_tele xi ts) = ren_idx_tele xi (map (ren_lvl r) ts))
+    _ _ _ _ _ _ _ _ _); intros; simpl; fold_all; fold_lem ren_idx_tele_fold;
+    rewrite ?length_map; f_equal; auto.
 Qed.
+
+Theorem lift_lvl_lift_idx_comm : forall (r : nat) (x : D) (m c : nat) (t : tm),
+  lift_lvl r x (lift_idx m c t) = lift_idx m c (lift_lvl r x t).
+Proof. intros; apply ren_lvl_ren_idx_comm. Qed.
+
+Theorem shift_lvl_ren_idx_comm : forall (r : Z) (t : tm) (xi : nat -> nat),
+  shift_lvl r (ren_idx xi t) = ren_idx xi (shift_lvl r t).
+Proof. intros; apply ren_lvl_ren_idx_comm. Qed.
 
 Lemma map_upn_sub (f : tm -> tm) :
   f (TBVar [] 0) = TBVar [] 0 ->
@@ -2287,31 +1957,34 @@ Proof.
   rewrite IH; apply upn_sub_ext; intros [|z]; simpl; auto.
 Qed.
 
-Theorem shift_lvl_subst_idx_comm : forall (r : Z) (t : tm) (sigma : nat -> tm),
-  shift_lvl r (subst_idx sigma t) = subst_idx (fun y => shift_lvl r (sigma y)) (shift_lvl r t).
+Theorem ren_lvl_subst_idx_comm : forall (r : D -> D) (t : tm) (sigma : nat -> tm),
+  ren_lvl r (subst_idx sigma t) = subst_idx (fun y => ren_lvl r (sigma y)) (ren_lvl r t).
 Proof.
   intros r.
-  pose proof (map_upn_sub (shift_lvl r) eq_refl (fun t => shift_lvl_ren_idx_comm r t S)) as Hup.
+  pose proof (map_upn_sub (ren_lvl r) eq_refl (fun t => ren_lvl_ren_idx_comm r t S)) as Hup.
   refine (tm_ind_mut
-    (fun t => forall sigma, shift_lvl r (subst_idx sigma t) = subst_idx (fun y => shift_lvl r (sigma y)) (shift_lvl r t))
-    (fun ts => forall sigma, shift_lvl_tele r (subst_idx_tele sigma ts) = subst_idx_tele (fun y => shift_lvl r (sigma y)) (shift_lvl_tele r ts))
-    _ _ _ _ _ _ _ _ _ _); intros; simpl; fold_all; fold subst_idx_tele in *;
-    rewrite ?shift_lvl_tele_length.
+    (fun t => forall sigma, ren_lvl r (subst_idx sigma t) = subst_idx (fun y => ren_lvl r (sigma y)) (ren_lvl r t))
+    (fun ts => forall sigma, map (ren_lvl r) (subst_idx_tele sigma ts) = subst_idx_tele (fun y => ren_lvl r (sigma y)) (map (ren_lvl r) ts))
+    _ _ _ _ _ _ _ _ _); intros; simpl; fold_all; fold subst_idx_tele in *;
+    rewrite ?length_map.
   - reflexivity.
-  - rewrite H, H0; f_equal; apply subst_idx_tele_ext; intros [|z]; simpl; [reflexivity | apply shift_lvl_ren_idx_comm].
-  - rewrite shift_lvl_tconcat, H, Hup; reflexivity.
+  - rewrite H, H0; f_equal; apply subst_idx_tele_ext; intros [|z]; simpl; [reflexivity | apply ren_lvl_ren_idx_comm].
+  - rewrite ren_lvl_tconcat, H, Hup; reflexivity.
   - f_equal; apply H.
   - rewrite H, H0, H1; f_equal; apply subst_idx_ext; intros y; apply Hup.
   - f_equal; apply H.
   - rewrite H, H0; f_equal; apply subst_idx_ext; intros y; apply Hup.
-  - rewrite shift_lvl_mk_pi; simpl; rewrite H, H0, H1, H2; f_equal.
+  - rewrite ren_lvl_mk_pi; simpl; rewrite H, H0, H1, H2; f_equal.
     + f_equal; [apply subst_idx_ext; intros y; apply Hup |].
-      apply subst_idx_tele_ext; intros [|z]; simpl; [reflexivity | rewrite shift_lvl_ren_idx_comm, Hup; reflexivity].
+      apply subst_idx_tele_ext; intros [|z]; simpl; [reflexivity | rewrite ren_lvl_ren_idx_comm, Hup; reflexivity].
     + apply subst_idx_ext; intros y; rewrite Hup; apply upn_sub_ext; intros [|z]; simpl;
-        [reflexivity | rewrite shift_lvl_ren_idx_comm, Hup; reflexivity].
-  - f_equal; apply H.
+        [reflexivity | rewrite ren_lvl_ren_idx_comm, Hup; reflexivity].
   - f_equal; apply H.
 Qed.
+
+Theorem shift_lvl_subst_idx_comm : forall (r : Z) (t : tm) (sigma : nat -> tm),
+  shift_lvl r (subst_idx sigma t) = subst_idx (fun y => shift_lvl r (sigma y)) (shift_lvl r t).
+Proof. intros; apply ren_lvl_subst_idx_comm. Qed.
 
 Theorem subst_lvl_par_ren_idx_comm : forall (rho : D -> tm) (t : tm) (xi : nat -> nat),
   (forall x, lc_at 0 (rho x)) ->
@@ -2320,19 +1993,18 @@ Proof.
   intros rho t xi Hlc; revert t xi.
   refine (tm_ind_mut
     (fun t => forall xi, subst_lvl_par rho (ren_idx xi t) = ren_idx xi (subst_lvl_par rho t))
-    (fun ts => forall xi, subst_lvl_par_tele rho (ren_idx_tele xi ts) = ren_idx_tele xi (subst_lvl_par_tele rho ts))
-    _ _ _ _ _ _ _ _ _ _); intros; simpl; fold_lem ren_idx_tele_fold; fold_lem subst_lvl_par_tele_fold;
-    rewrite ?subst_lvl_par_tele_length.
+    (fun ts => forall xi, map (subst_lvl_par rho) (ren_idx_tele xi ts) = ren_idx_tele xi (map (subst_lvl_par rho) ts))
+    _ _ _ _ _ _ _ _ _); intros; simpl; fold_lem ren_idx_tele_fold;
+    rewrite ?length_map.
   - reflexivity.
   - f_equal; auto.
   - f_equal; auto.
-  - rewrite ren_idx_tconcat, subst_lvl_par_tele_length, H, (ren_idx_lc_id (rho x) 0) by (apply Hlc || intros; lia).
+  - rewrite ren_idx_tconcat, length_map, H, (ren_idx_lc_id (rho x) 0) by (apply Hlc || intros; lia).
     reflexivity.
   - f_equal; auto.
   - f_equal; auto.
   - f_equal; auto.
-  - rewrite ren_idx_mk_pi; simpl; rewrite !subst_lvl_par_tele_length; f_equal; [auto | f_equal; auto | auto].
-  - f_equal; auto.
+  - rewrite ren_idx_mk_pi; simpl; rewrite !length_map; f_equal; [auto | f_equal; auto | auto].
   - f_equal; auto.
 Qed.
 
@@ -2351,20 +2023,20 @@ Proof.
                 subst_lvl_par rho (subst_idx sigma t) =
                 subst_idx (fun y => subst_lvl_par rho (sigma y)) (subst_lvl_par rho t))
     (fun ts => forall sigma,
-                subst_lvl_par_tele rho (subst_idx_tele sigma ts) =
-                subst_idx_tele (fun y => subst_lvl_par rho (sigma y)) (subst_lvl_par_tele rho ts))
-    _ _ _ _ _ _ _ _ _ _); intros; simpl; fold subst_idx_tele in *; fold_lem subst_lvl_par_tele_fold;
-    rewrite ?subst_lvl_par_tele_length.
+                map (subst_lvl_par rho) (subst_idx_tele sigma ts) =
+                subst_idx_tele (fun y => subst_lvl_par rho (sigma y)) (map (subst_lvl_par rho) ts))
+    _ _ _ _ _ _ _ _ _); intros; simpl; fold subst_idx_tele in *;
+    rewrite ?length_map.
   - reflexivity.
   - rewrite H, H0; f_equal; apply subst_idx_tele_ext; intros [|z]; simpl;
       [reflexivity | apply subst_lvl_par_ren_idx_comm; exact Hlc].
   - rewrite subst_lvl_par_tconcat, H, Hup; reflexivity.
-  - rewrite subst_idx_tconcat, subst_lvl_par_tele_length, H, (subst_idx_lc0_id (rho x)) by auto.
+  - rewrite subst_idx_tconcat, length_map, H, (subst_idx_lc0_id (rho x)) by auto.
     reflexivity.
   - rewrite H, H0, H1; f_equal; apply subst_idx_ext; intros y; apply Hup.
   - f_equal; apply H.
   - rewrite H, H0; f_equal; apply subst_idx_ext; intros y; apply Hup.
-  - rewrite subst_lvl_par_mk_pi, subst_idx_mk_pi; simpl; rewrite !subst_lvl_par_tele_length, H, H0, H1, H2.
+  - rewrite subst_lvl_par_mk_pi, subst_idx_mk_pi; simpl; rewrite !length_map, H, H0, H1, H2.
     f_equal.
     + f_equal; [apply subst_idx_ext; intros y; apply Hup |].
       apply subst_idx_tele_ext; intros [|z]; simpl;
@@ -2372,37 +2044,16 @@ Proof.
     + apply subst_idx_ext; intros y; rewrite Hup; apply upn_sub_ext; intros [|z]; simpl;
         [reflexivity | rewrite (subst_lvl_par_ren_idx_comm rho _ _ Hlc), Hup; reflexivity].
   - f_equal; apply H.
-  - f_equal; apply H.
-Qed.
-
-Definition single_lvl_sub (p : tm) (x0 : D) (x : D) : tm :=
-  if d_ltb x x0 then TFVar [] x
-  else if d_eqb x x0 then p
-  else TFVar [] (d_shift x (-1)%Z).
-
-Lemma sub_lvl_eq_subst_lvl_par : forall p x0 q,
-  sub_lvl p x0 q = subst_lvl_par (single_lvl_sub p x0) q.
-Proof.
-  intros p x0.
-  refine (tm_ind_mut
-    (fun q => sub_lvl p x0 q = subst_lvl_par (single_lvl_sub p x0) q)
-    (fun ts => sub_lvl_tele p x0 ts = subst_lvl_par_tele (single_lvl_sub p x0) ts)
-    _ _ _ _ _ _ _ _ _ _); intros; simpl; fold_all; fold_lem subst_lvl_par_tele_fold;
-    try solve [f_equal; auto].
-  - unfold single_lvl_sub; rewrite H.
-    destruct (d_ltb x x0); [simpl; rewrite app_nil_r; reflexivity |].
-    destruct (d_eqb x x0); [reflexivity | simpl; rewrite app_nil_r; reflexivity].
-  - f_equal; [exact H | f_equal; [exact H0 | exact H1] | exact H2].
 Qed.
 
 Theorem shift_lvl_lift_idx_comm k m c t :
   shift_lvl k (lift_idx m c t) = lift_idx m c (shift_lvl k t).
-Proof. rewrite !lift_idx_eq_ren_idx; apply shift_lvl_ren_idx_comm. Qed.
+Proof. unfold lift_idx; apply shift_lvl_ren_idx_comm. Qed.
 
 Theorem shift_lvl_sub_idx_comm : forall (r : Z) (p : tm) (q : tm) (k : nat),
   shift_lvl r (sub_idx p k q) = sub_idx (shift_lvl r p) k (shift_lvl r q).
 Proof.
-  intros r p q k; rewrite !sub_idx_eq_subst_idx, shift_lvl_subst_idx_comm.
+  intros r p q k; unfold sub_idx; rewrite shift_lvl_subst_idx_comm.
   apply subst_idx_ext; intros y; unfold single_sub.
   destruct (Nat.ltb y k); [reflexivity |].
   destruct (Nat.eqb y k); [apply shift_lvl_lift_idx_comm | reflexivity].
@@ -2412,7 +2063,7 @@ Theorem sub_lvl_lift_idx_comm : forall (p : tm) (x : D) (m : nat) (q : tm) (c : 
   lc_at 0 p ->
   sub_lvl p x (lift_idx m c q) = lift_idx m c (sub_lvl p x q).
 Proof.
-  intros p x m q c Hlc; rewrite !sub_lvl_eq_subst_lvl_par, !lift_idx_eq_ren_idx.
+  intros p x m q c Hlc; unfold sub_lvl, lift_idx.
   apply subst_lvl_par_ren_idx_comm.
   intros z; unfold single_lvl_sub; destruct (d_ltb z x); [exact I | destruct (d_eqb z x); [exact Hlc | exact I]].
 Qed.
@@ -2423,11 +2074,11 @@ Theorem sub_lvl_sub_idx_comm : forall (p_lvl : tm) (x : D) (q : tm) (p_idx : tm)
   sub_idx (sub_lvl p_lvl x p_idx) k (sub_lvl p_lvl x q).
 Proof.
   intros p_lvl x q p_idx k Hn Hlc.
-  rewrite !sub_lvl_eq_subst_lvl_par, !sub_idx_eq_subst_idx, subst_lvl_par_subst_idx_comm.
+  unfold sub_lvl, sub_idx; rewrite subst_lvl_par_subst_idx_comm.
   - apply subst_idx_ext; intros y; unfold single_sub.
     destruct (Nat.ltb y k); [reflexivity |].
     destruct (Nat.eqb y k); [| reflexivity].
-    rewrite !lift_idx_eq_ren_idx; apply subst_lvl_par_ren_idx_comm.
+    unfold lift_idx; apply subst_lvl_par_ren_idx_comm.
     intros z; unfold single_lvl_sub; destruct (d_ltb z x); [exact I | destruct (d_eqb z x); [exact Hlc | exact I]].
   - intros z; unfold single_lvl_sub; destruct (d_ltb z x); [exact I | destruct (d_eqb z x); [exact Hn | exact I]].
   - intros z; unfold single_lvl_sub; destruct (d_ltb z x); [exact I | destruct (d_eqb z x); [exact Hlc | exact I]].
@@ -2438,8 +2089,8 @@ Lemma norm_pi_subst_lvl_par : forall q rho,
 Proof.
   refine (tm_ind_mut
     (fun q => forall rho, norm_pi q -> (forall x, norm_pi (rho x)) -> norm_pi (subst_lvl_par rho q))
-    (fun ts => forall rho, norm_pi_tele ts -> (forall x, norm_pi (rho x)) -> norm_pi_tele (subst_lvl_par_tele rho ts))
-    _ _ _ _ _ _ _ _ _ _); intros; simpl in *; fold_all; fold_lem subst_lvl_par_tele_fold.
+    (fun ts => forall rho, norm_pi_tele ts -> (forall x, norm_pi (rho x)) -> norm_pi_tele (map (subst_lvl_par rho) ts))
+    _ _ _ _ _ _ _ _ _); [.. | intros []]; intros; simpl in *; fold_all.
   - exact I.
   - destruct H1; split; auto.
   - auto.
@@ -2455,7 +2106,7 @@ Qed.
 Lemma norm_pi_sub_lvl p x t :
   norm_pi p -> norm_pi t -> norm_pi (sub_lvl p x t).
 Proof.
-  intros P T; rewrite sub_lvl_eq_subst_lvl_par; apply norm_pi_subst_lvl_par; [exact T|].
+  intros P T; unfold sub_lvl; apply norm_pi_subst_lvl_par; [exact T|].
   intros z; unfold single_lvl_sub; destruct (d_ltb z x), (d_eqb z x); auto; exact I.
 Qed.
 
@@ -2472,9 +2123,9 @@ Lemma lc_at_subst_lvl_par : forall q n rho,
 Proof.
   refine (tm_ind_mut
     (fun q => forall n rho, lc_at n q -> (forall x, lc_at 0 (rho x)) -> lc_at n (subst_lvl_par rho q))
-    (fun ts => forall n rho, lc_at_tele n ts -> (forall x, lc_at 0 (rho x)) -> lc_at_tele n (subst_lvl_par_tele rho ts))
-    _ _ _ _ _ _ _ _ _ _); intros; simpl in *; fold_all; fold_lem subst_lvl_par_tele_fold;
-    rewrite ?subst_lvl_par_tele_length.
+    (fun ts => forall n rho, lc_at_tele n ts -> (forall x, lc_at 0 (rho x)) -> lc_at_tele n (map (subst_lvl_par rho) ts))
+    _ _ _ _ _ _ _ _ _); [.. | intros []]; intros; simpl in *; fold_all;
+    rewrite ?length_map.
   - exact I.
   - destruct H1; split; eauto.
   - destruct H0; split; [eapply H; eauto | assumption].
@@ -2482,8 +2133,8 @@ Proof.
   - destruct H2 as [Hphi [Hm Hp]]; repeat split; eauto.
   - eapply H; eauto.
   - destruct H1 as [Hphi Hm]; repeat split; eauto.
-  - destruct H3 as [Hphi [Ha [Hpsi Hb]]]; apply lc_at_mk_pi; simpl; rewrite ?subst_lvl_par_tele_length; [eapply H; eauto | simpl; split; eauto | simpl; eapply H2; eauto].
-  - destruct H1; split; eauto.
+  - destruct H3 as [Hphi [Ha [Hpsi Hb]]]; apply lc_at_mk_pi; simpl; rewrite ?length_map; [eapply H; eauto | simpl; split; eauto | simpl; eapply H2; eauto].
+  - destruct H1 as [? [? _]]; repeat split; eauto.
   - destruct H1 as [Hphi [Hlc Hpf]]; repeat split; [eapply H; eauto | exact Hlc | exact Hpf].
 Qed.
 
@@ -2492,8 +2143,8 @@ Lemma lvl_below_subst_lvl_par : forall q i j rho,
 Proof.
   refine (tm_ind_mut
     (fun q => forall i j rho, lvl_below i q -> (forall x, d_lt x i -> lvl_below j (rho x)) -> lvl_below j (subst_lvl_par rho q))
-    (fun ts => forall i j rho, lvl_below_tele i ts -> (forall x, d_lt x i -> lvl_below j (rho x)) -> lvl_below_tele j (subst_lvl_par_tele rho ts))
-    _ _ _ _ _ _ _ _ _ _); intros; simpl in *; fold_all; fold_lem subst_lvl_par_tele_fold.
+    (fun ts => forall i j rho, lvl_below_tele i ts -> (forall x, d_lt x i -> lvl_below j (rho x)) -> lvl_below_tele j (map (subst_lvl_par rho) ts))
+    _ _ _ _ _ _ _ _ _); [.. | intros []]; intros; simpl in *; fold_all.
   - exact I.
   - destruct H1; split; eauto.
   - eapply H; eauto.
@@ -2506,15 +2157,20 @@ Proof.
   - destruct H1; split; [eapply H; eauto | assumption].
 Qed.
 
-Lemma lc_at_shift_forward : forall r t n, lc_at n t -> lc_at n (shift_lvl r t).
+Lemma lc_at_ren_lvl g t n : lc_at n t -> lc_at n (ren_lvl g t).
 Proof.
-  intros r.
-  refine (tm_ind_mut
-    (fun t => forall n, lc_at n t -> lc_at n (shift_lvl r t))
-    (fun ts => forall n, lc_at_tele n ts -> lc_at_tele n (shift_lvl_tele r ts))
-    _ _ _ _ _ _ _ _ _ _); intros; simpl in *; fold_all; rewrite ?shift_lvl_tele_length;
-    intuition auto.
+  revert t n; refine (tm_ind_mut
+    (fun t => forall n, lc_at n t -> lc_at n (ren_lvl g t))
+    (fun ts => forall n, lc_at_tele n ts -> lc_at_tele n (map (ren_lvl g) ts))
+    _ _ _ _ _ _ _ _ _); [.. | intros []]; intros; simpl in *; fold_all;
+    rewrite ?length_map; intuition auto.
 Qed.
+
+Lemma lc_at_shift_forward r t n : lc_at n t -> lc_at n (shift_lvl r t).
+Proof. apply lc_at_ren_lvl. Qed.
+
+Lemma lc_at_lift_lvl r x n t : lc_at n t -> lc_at n (lift_lvl r x t).
+Proof. apply lc_at_ren_lvl. Qed.
 
 Lemma lc_at_shift_lvl : forall k n t,
   lc_at n t <-> lc_at n (shift_lvl k t).
@@ -2529,7 +2185,8 @@ Proof.
   refine (tm_ind_mut
     (fun t => lvl_below i t -> lvl_below (d_shift i r) (shift_lvl r t))
     (fun ts => lvl_below_tele i ts -> lvl_below_tele (d_shift i r) (shift_lvl_tele r ts))
-    _ _ _ _ _ _ _ _ _ _); intros; simpl in *; fold_all; try tauto.
+    _ _ _ _ _ _ _ _ _); [.. | intros []]; intros; unfold shift_lvl, shift_lvl_tele in *;
+    simpl in *; fold_all; try tauto.
   destruct H0; split; [auto | apply d_lt_shift_iff; assumption].
 Qed.
 
@@ -2550,7 +2207,7 @@ Proof.
   refine (tm_ind_mut
     (fun t => pfree t -> lvl_below i t)
     (fun ts => pfree_tele ts -> lvl_below_tele i ts)
-    _ _ _ _ _ _ _ _ _ _); intros; simpl in *; fold_all; try contradiction; try tauto.
+    _ _ _ _ _ _ _ _ _); [.. | intros []]; intros; simpl in *; fold_all; try contradiction; try tauto.
 Qed.
 
 Lemma lvl_below_mono : forall t i1 i2,
@@ -2559,7 +2216,7 @@ Proof.
   refine (tm_ind_mut
       (fun t => forall i1 i2, lvl_below i1 t -> d_le i1 i2 -> lvl_below i2 t)
       (fun ts => forall i1 i2, lvl_below_tele i1 ts -> d_le i1 i2 -> lvl_below_tele i2 ts)
-      _ _ _ _ _ _ _ _ _ _); intros; simpl in *; fold_all.
+      _ _ _ _ _ _ _ _ _); [.. | intros []]; intros; simpl in *; fold_all.
     - exact I.
     - destruct H1; split; eauto.
     - eapply H; eauto.
@@ -2583,10 +2240,9 @@ Fixpoint no_fvar_in_lc_seal (i : D) (t : tm) : Prop :=
   | TFVar phi _       => go phi
   | TApp phi m p      => go phi /\ no_fvar_in_lc_seal i m /\ no_fvar_in_lc_seal i p
   | TLvl phi _        => go phi
-  | TUOp phi _ u       => go phi /\ no_fvar_in_lc_seal i u
+  | TUOp phi _ u     => go phi /\ no_fvar_in_lc_seal i u
   | TPi phi a psi b   => go phi /\ no_fvar_in_lc_seal i a /\ go psi /\ no_fvar_in_lc_seal i b
-  | TLc phi l         => go phi /\ fvar_in_b i l = false
-  | TUnbox phi _      => go phi
+  | TSeal m phi e     => match m with SLocal => go phi /\ fvar_in_b i e = false | STotal => go phi end
   end.
 
 Fixpoint no_fvar_in_lc_seal_tele (i : D) (ts : list tm) : Prop :=
@@ -2607,7 +2263,7 @@ Proof.
   refine (tm_ind_mut
     (fun t => fvar_not_in i t -> fvar_in_b i t = false)
     (fun ts => fvar_not_in_tele i ts -> fvar_in_b_tele i ts = false)
-    _ _ _ _ _ _ _ _ _ _); intros; simpl in *; fold_all.
+    _ _ _ _ _ _ _ _ _); [.. | intros []]; intros; simpl in *; fold_all.
   - reflexivity.
   - destruct H1; rewrite H, H0 by assumption; reflexivity.
   - apply H; assumption.
@@ -2629,16 +2285,21 @@ Proof.
   - destruct (d_eqb x i); exact I.
   - destruct phi; [contradiction |].
     unfold mk_pi; destruct (close_at i (S (length psi + (length (t :: phi) + k))) b); try exact I; destruct phi0; exact I.
-  - destruct Hseal as [_ Hf]; rewrite Hf; exact I.
+  - destruct m; [destruct Hseal as [_ Hf]; rewrite Hf |]; exact I.
 Qed.
+
+Local Ltac simplify_open :=
+  unfold sub_idx; simpl; fold_all; fold subst_idx_tele;
+  rewrite ?upn_sub_single_sub, ?sub_idx_under.
 
 Lemma open_fvar_preserves_not_pure_pi : forall i k b,
   not_pure_pi b -> not_pure_pi (sub_idx (TFVar [] i) k b).
 Proof.
-  intros i k [] Hnp; simpl in *; fold_all; try exact I.
-  - destruct (Nat.ltb y (length phi + k)); [exact I |].
-    destruct (Nat.eqb y (length phi + k)); exact I.
-  - destruct phi; [contradiction | unfold mk_pi; simpl; destruct (sub_idx (TFVar [] i) _ b); try exact I; destruct phi0; exact I].
+  intros i k [] Hnp; simpl in Hnp; unfold sub_idx; simpl; try exact I.
+  - rewrite upn_sub_single_sub; unfold single_sub.
+    destruct (y <? length phi + k), (y =? length phi + k); exact I.
+  - destruct phi; [contradiction |].
+    unfold mk_pi; simpl; destruct (subst_idx _ b); try exact I; destruct phi0; exact I.
 Qed.
 
 Lemma open_close_id_gen : forall q i k,
@@ -2650,27 +2311,28 @@ Proof.
                 sub_idx (TFVar [] i) k (close_at i k q) = q)
     (fun ts => forall i k, norm_pi_tele ts -> lc_at_tele k ts -> no_fvar_in_lc_seal_tele i ts ->
                 sub_idx_tele (TFVar [] i) k (close_at_tele i k ts) = ts)
-    _ _ _ _ _ _ _ _ _ _); intros; simpl in *; fold_all; fold_lem no_fvar_in_lc_seal_tele_fold.
+    _ _ _ _ _ _ _ _ _); [.. | intros []]; intros; simpl in *; fold_all; fold_lem no_fvar_in_lc_seal_tele_fold.
   - reflexivity.
-  - destruct H1, H2, H3; f_equal; auto.
+  - destruct H1, H2, H3; rewrite sub_idx_tele_cons; f_equal; eauto.
   - destruct H1 as [Hphi Hy].
     assert (Nat.ltb y (length phi + k) = true) as E by (apply Nat.ltb_lt; exact Hy).
-    rewrite E; simpl; fold_all; rewrite close_at_tele_length, E; f_equal; auto.
-  - destruct (d_eqb x i) eqn:E; simpl; fold_all; rewrite ?close_at_tele_length.
+    rewrite E; simplify_open; rewrite close_at_tele_length.
+    unfold single_sub; rewrite E; simpl; rewrite app_nil_r; f_equal; eauto.
+  - destruct (d_eqb x i) eqn:E; simplify_open; rewrite ?close_at_tele_length.
     + apply d_eqb_spec in E; subst x.
-      rewrite Nat.ltb_irrefl, Nat.eqb_refl; simpl; rewrite app_nil_r; f_equal; auto.
-    + f_equal; auto.
+      unfold single_sub; rewrite Nat.ltb_irrefl, Nat.eqb_refl; simpl; rewrite app_nil_r; f_equal; eauto.
+    + f_equal; eauto.
   - destruct H2 as [Hn1 [Hn2 Hn3]], H3 as [Hl1 [Hl2 Hl3]], H4 as [Hs1 [Hs2 Hs3]].
-    rewrite close_at_tele_length; f_equal; auto.
-  - f_equal; auto.
+    simplify_open; rewrite close_at_tele_length; f_equal; eauto.
+  - simplify_open; f_equal; eauto.
   - destruct H1 as [Hn1 Hn2], H2 as [Hl1 Hl2], H3 as [Hs1 Hs2].
-    rewrite close_at_tele_length; f_equal; auto.
+    simplify_open; rewrite close_at_tele_length; f_equal; eauto.
   - destruct H3 as [Hn1 [Hn2 [Hn3 [Hn4 Hnp]]]], H4 as [Hl1 [Hl2 [Hl3 Hl4]]], H5 as [Hs1 [Hs2 [Hs3 Hs4]]].
-    rewrite mk_pi_eq_TPi by (apply close_at_preserves_not_pure_pi; assumption).
-    simpl; fold_all; rewrite !close_at_tele_length, H2 by assumption.
-    rewrite mk_pi_eq_TPi by exact Hnp; f_equal; auto.
-  - destruct H1, H2, H3 as [Hs1 Hf]; rewrite Hf; simpl; fold_all; f_equal; auto.
-  - destruct H1, H2; f_equal; auto.
+    rewrite sub_idx_mk_pi, sub_idx_tele_cons, !close_at_tele_length; simpl length.
+    rewrite close_at_tele_length, H2 by assumption.
+    rewrite mk_pi_eq_TPi by exact Hnp; f_equal; eauto.
+  - destruct H1, H2, H3 as [Hs1 Hf]; rewrite Hf; simplify_open; f_equal; eauto.
+  - destruct H1, H2; simplify_open; f_equal; eauto.
 Qed.
 
 Theorem open_close_id : forall i q,
@@ -2689,36 +2351,39 @@ Proof.
                 close_at i k (sub_idx (TFVar [] i) k r) = r)
     (fun ts => forall i k, norm_pi_tele ts -> lc_at_tele (S k) ts -> fvar_not_in_tele i ts ->
                 close_at_tele i k (sub_idx_tele (TFVar [] i) k ts) = ts)
-    _ _ _ _ _ _ _ _ _ _); intros; simpl in *; fold_all.
+    _ _ _ _ _ _ _ _ _); [.. | intros []]; intros; simpl in *; fold_all.
   - reflexivity.
-  - destruct H1, H2, H3; f_equal; auto.
+  - destruct H1, H2, H3; f_equal; [auto|].
+    rewrite <- (H0 i (S k)) at 2 by assumption.
+    f_equal; apply subst_idx_tele_ext, up_sub_single_sub.
   - destruct H1 as [Hphi Hy].
-    destruct (Nat.ltb y (length phi + k)) eqn:E1.
-    + simpl; fold_all; rewrite sub_idx_tele_length, E1; f_equal; auto.
+    simplify_open; unfold single_sub; destruct (Nat.ltb y (length phi + k)) eqn:E1.
+    + simpl; fold_all; rewrite app_nil_r, subst_idx_tele_length, E1; f_equal; auto.
     + apply Nat.ltb_ge in E1.
       assert (y = length phi + k) as Hy_eq by lia; subst y.
-      rewrite Nat.eqb_refl; simpl; fold_all; rewrite app_nil_r, sub_idx_tele_length.
+      rewrite Nat.eqb_refl; simpl; fold_all; rewrite app_nil_r, subst_idx_tele_length.
       assert (d_eqb i i = true) as Ei by (apply d_eqb_spec; reflexivity).
       rewrite Ei; f_equal; auto.
   - destruct H2 as [Hfphi Hneq]; simpl; fold_all.
     destruct (d_eqb x i) eqn:E; [apply d_eqb_spec in E; contradiction | f_equal; auto].
   - destruct H2 as [Hn1 [Hn2 Hn3]], H3 as [Hl1 [Hl2 Hl3]], H4 as [Hf1 [Hf2 Hf3]].
-    rewrite sub_idx_tele_length.
-    replace (length phi + S k) with (S (length phi + k)) in * by lia.
+    simplify_open; rewrite subst_idx_tele_length.
+    rewrite !Nat.add_succ_r in *.
     f_equal; auto.
   - f_equal; auto.
   - destruct H1 as [Hn1 Hn2], H2 as [Hl1 Hl2], H3 as [Hf1 Hf2].
-    rewrite sub_idx_tele_length.
-    replace (length phi + S k) with (S (length phi + k)) in * by lia.
+    simplify_open; rewrite subst_idx_tele_length.
+    rewrite !Nat.add_succ_r in *.
     f_equal; auto.
   - destruct H3 as [Hn1 [Hn2 [Hn3 [Hn4 Hnp]]]], H4 as [Hl1 [Hl2 [Hl3 Hl4]]], H5 as [Hf1 [Hf2 [Hf3 Hf4]]].
-    replace (length phi + S k) with (S (length phi + k)) in * by lia.
-    replace (length psi + S (length phi + k)) with (S (length psi + (length phi + k))) in * by lia.
+    rewrite !Nat.add_succ_r in *.
+    rewrite <- (mk_pi_eq_TPi phi a psi b Hnp) at 1.
+    rewrite sub_idx_mk_pi, sub_idx_tele_cons; simpl length.
     rewrite mk_pi_eq_TPi by (apply open_fvar_preserves_not_pure_pi; exact Hnp).
     simpl; fold_all; rewrite !sub_idx_tele_length, H2 by assumption.
     rewrite mk_pi_eq_TPi by assumption; f_equal; auto.
   - destruct H1, H2, H3 as [Hf1 Hf2].
-    rewrite (fvar_not_in_false i l Hf2); f_equal; auto.
+    rewrite (fvar_not_in_false i e Hf2); f_equal; auto.
   - destruct H1, H2, H3; f_equal; auto.
 Qed.
 
@@ -2744,8 +2409,8 @@ Proof.
   intros E; revert t.
   refine (tm_ind_mut
     (fun t => subst_lvl_par rho t = subst_lvl_par tau t)
-    (fun ts => subst_lvl_par_tele rho ts = subst_lvl_par_tele tau ts)
-    _ _ _ _ _ _ _ _ _ _); intros; simpl; fold_lem subst_lvl_par_tele_fold;
+    (fun ts => map (subst_lvl_par rho) ts = map (subst_lvl_par tau) ts)
+    _ _ _ _ _ _ _ _ _); [.. | intros []]; intros; simpl;
     try rewrite E; congruence.
 Qed.
 
@@ -2754,7 +2419,7 @@ Proof.
   revert t; refine (tm_ind_mut
     (fun t => (forall i, lvl_below i t) -> pfree t)
     (fun ts => (forall i, lvl_below_tele i ts) -> pfree_tele ts)
-    _ _ _ _ _ _ _ _ _ _); intros; simpl in *; fold_all.
+    _ _ _ _ _ _ _ _ _); [.. | intros []]; intros; simpl in *; fold_all.
   - exact I.
   - split; [apply H | apply H0]; intros i; specialize (H1 i); fold_all; apply H1.
   - apply H; intros i; specialize (H0 i); fold_all; exact H0.
@@ -2786,8 +2451,8 @@ Lemma subst_lvl_par_pfree_id t rho :
 Proof.
   revert t; refine (tm_ind_mut
     (fun t => norm_pi t -> pfree t -> subst_lvl_par rho t = t)
-    (fun ts => norm_pi_tele ts -> pfree_tele ts -> subst_lvl_par_tele rho ts = ts)
-    _ _ _ _ _ _ _ _ _ _); intros; simpl in *; fold_all; fold_lem subst_lvl_par_tele_fold;
+    (fun ts => norm_pi_tele ts -> pfree_tele ts -> map (subst_lvl_par rho) ts = ts)
+    _ _ _ _ _ _ _ _ _); [.. | intros []]; intros; simpl in *; fold_all;
     repeat match goal with A : _ /\ _ |- _ => destruct A end;
     try contradiction; try solve [f_equal; auto].
   rewrite H, H0, H1, H2 by assumption; apply mk_pi_eq_TPi; assumption.
@@ -2808,7 +2473,7 @@ Proof.
   revert t k; refine (tm_ind_mut
     (fun t => forall k, norm_pi t -> norm_pi (close_at i k t))
     (fun ts => forall k, norm_pi_tele ts -> norm_pi_tele (close_at_tele i k ts))
-    _ _ _ _ _ _ _ _ _ _); intros; simpl in *; fold_all.
+    _ _ _ _ _ _ _ _ _); [.. | intros []]; intros; simpl in *; fold_all.
   - exact I.
   - destruct H1; split; simpl; fold_all; auto.
   - destruct (y <? length phi + k); simpl; fold_all; auto.
@@ -2817,7 +2482,7 @@ Proof.
   - auto.
   - destruct H1 as [? ?]; simpl; fold_all; auto.
   - destruct H3 as [? [? [? [? _]]]]; apply norm_pi_mk_pi; simpl; simpl; fold_all; auto.
-  - destruct H1; destruct (fvar_in_b i l); [apply norm_pi_tconcat | simpl]; simpl; fold_all; auto.
+  - destruct H1; destruct (fvar_in_b i e); [apply norm_pi_tconcat | simpl]; simpl; fold_all; auto.
   - destruct H1; simpl; fold_all; auto.
 Qed.
 
@@ -2827,7 +2492,7 @@ Proof.
   revert t k n; refine (tm_ind_mut
     (fun t => forall k n, k <= n -> lc_at n t -> lc_at (S n) (close_at i k t))
     (fun ts => forall k n, k <= n -> lc_at_tele n ts -> lc_at_tele (S n) (close_at_tele i k ts))
-    _ _ _ _ _ _ _ _ _ _); intros; simpl in *; fold_all.
+    _ _ _ _ _ _ _ _ _); [.. | intros []]; intros; simpl in *; fold_all.
   - exact I.
   - destruct H2; split; [auto | apply H0; [lia|assumption]].
   - destruct H1; destruct (y <? length phi + k); simpl; fold_all; rewrite close_at_tele_length;
@@ -2843,7 +2508,7 @@ Proof.
     + auto.
     + split; [apply H0 | apply H1]; auto; lia.
     + apply H2; auto; lia.
-  - destruct H2; destruct (fvar_in_b i l); [apply lc_at_tconcat; [auto|] | simpl; fold_all; auto].
+  - destruct H2 as [? [? _]]; destruct (fvar_in_b i e); [apply lc_at_tconcat; [auto|] | simpl; fold_all; auto].
     rewrite close_at_tele_length, Nat.add_succ_r.
     apply H0; [lia | eapply lc_at_mono; [eassumption|lia]].
   - destruct H2; auto.
@@ -2861,7 +2526,7 @@ Proof.
   revert t; refine (tm_ind_mut
     (fun t => lvl_below (d_shift i 1) t -> fvar_in_b i t = false -> lvl_below i t)
     (fun ts => lvl_below_tele (d_shift i 1) ts -> fvar_in_b_tele i ts = false -> lvl_below_tele i ts)
-    _ _ _ _ _ _ _ _ _ _); intros; simpl in *; fold_all;
+    _ _ _ _ _ _ _ _ _); [.. | intros []]; intros; simpl in *; fold_all;
     repeat rewrite Bool.orb_false_iff in *; intuition eauto using below_predecessor.
 Qed.
 
@@ -2871,7 +2536,7 @@ Proof.
   revert t k; refine (tm_ind_mut
     (fun t => forall k, lvl_below (d_shift i 1) t -> lvl_below i (close_at i k t))
     (fun ts => forall k, lvl_below_tele (d_shift i 1) ts -> lvl_below_tele i (close_at_tele i k ts))
-    _ _ _ _ _ _ _ _ _ _); intros; simpl in *; fold_all.
+    _ _ _ _ _ _ _ _ _); [.. | intros []]; intros; simpl in *; fold_all.
   - exact I.
   - destruct H1; auto.
   - destruct (y <? length phi + k); simpl; fold_all; auto.
@@ -2880,7 +2545,7 @@ Proof.
   - auto.
   - destruct H1 as [? ?]; auto.
   - destruct H3 as [? [? [? ?]]]; apply lvl_below_mk_pi; simpl; auto.
-  - destruct H1; destruct (fvar_in_b i l) eqn:E.
+  - destruct H1; destruct (fvar_in_b i e) eqn:E.
     + apply lvl_below_tconcat; auto.
     + simpl; fold_all; auto using lvl_below_fresh.
   - destruct H1; auto.
@@ -2893,7 +2558,7 @@ Definition head_sub (p : tm) (y : nat) :=
 
 Lemma sub_idx_0 p b : sub_idx p 0 b = subst_idx (head_sub p) b.
 Proof.
-  rewrite sub_idx_eq_subst_idx; apply subst_idx_ext; intros [|y]; simpl.
+  unfold sub_idx; apply subst_idx_ext; intros [|y]; simpl.
   - apply lift_idx_zero.
   - unfold single_sub; simpl; rewrite Nat.sub_0_r; reflexivity.
 Qed.
@@ -2924,42 +2589,19 @@ Proof.
   apply subst_idx_ext; intros [|y]; reflexivity.
 Qed.
 
-Lemma shift_lvl_eq_subst_lvl_par r t :
+Lemma ren_lvl_substitution (g : D -> D) t :
   norm_pi t ->
-  shift_lvl r t = subst_lvl_par (fun x => TFVar [] (d_shift x r)) t.
+  ren_lvl g t = subst_lvl_par (fun x => TFVar [] (g x)) t.
 Proof.
-  revert t; set (rho := fun x => TFVar [] (d_shift x r)).
+  revert t; set (rho := fun x => TFVar [] (g x)).
   refine (tm_ind_mut
-    (fun t => norm_pi t -> shift_lvl r t = subst_lvl_par rho t)
-    (fun ts => norm_pi_tele ts -> shift_lvl_tele r ts = subst_lvl_par_tele rho ts)
-    _ _ _ _ _ _ _ _ _ _); intros; simpl in *; fold_all; fold_lem subst_lvl_par_tele_fold;
+    (fun t => norm_pi t -> ren_lvl g t = subst_lvl_par rho t)
+    (fun ts => norm_pi_tele ts -> map (ren_lvl g) ts = map (subst_lvl_par rho) ts)
+    _ _ _ _ _ _ _ _ _); [.. | intros []]; intros; simpl in *; fold_all;
     repeat match goal with A : _ /\ _ |- _ => destruct A end;
     try solve [f_equal; auto].
   - unfold rho; simpl; rewrite app_nil_r; f_equal; auto.
   - rewrite <- H, <- H0, <- H1, <- H2 by assumption.
     symmetry; apply mk_pi_eq_TPi.
     destruct b; simpl in *; try exact I; destruct phi0; [contradiction|exact I].
-Qed.
-
-Lemma lc_at_lift_lvl r x n t : lc_at n t -> lc_at n (lift_lvl r x t).
-Proof.
-  revert t n; refine (tm_ind_mut
-    (fun t => forall n, lc_at n t -> lc_at n (lift_lvl r x t))
-    (fun ts => forall n, lc_at_tele n ts -> lc_at_tele n (lift_lvl_tele r x ts))
-    _ _ _ _ _ _ _ _ _ _); intros; simpl in *; fold_all;
-    rewrite ?lift_lvl_tele_length; try solve [intuition auto].
-  destruct (d_ltb x0 x); simpl; fold_all; auto.
-Qed.
-
-Lemma norm_pi_lift_lvl r x t : norm_pi t -> norm_pi (lift_lvl r x t).
-Proof.
-  revert t; refine (tm_ind_mut
-    (fun t => norm_pi t -> norm_pi (lift_lvl r x t))
-    (fun ts => norm_pi_tele ts -> norm_pi_tele (lift_lvl_tele r x ts))
-    _ _ _ _ _ _ _ _ _ _); intros; simpl in *; fold_all; try solve [tauto].
-  - destruct (d_ltb x0 x); simpl; fold_all; auto.
-  - destruct H3 as [? [? [? [? Hb]]]]; repeat split; auto.
-    destruct b; simpl in *; try exact I.
-    + destruct (d_ltb x0 x); exact I.
-    + destruct phi0; [contradiction|exact I].
 Qed.
