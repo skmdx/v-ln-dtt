@@ -1,5 +1,5 @@
 From Stdlib Require Import List.
-From VLN Require Export Torsor Syntax Reduction Typing Modalities.
+From VLN Require Export Torsor Syntax Reduction Levels Typing Modalities.
 Import ListNotations.
 
 (** The syntax presheaf retains proofs of scope in its fibres. Equality
@@ -125,6 +125,7 @@ Print Assumptions hastype_wf_raw.
 Print Assumptions hastype_lc_lvl.
 Print Assumptions hastype_emp_pfree.
 Print Assumptions basepoint_independent.
+Print Assumptions Typing_mor.
 Print Assumptions Typing_ren_idx.
 Print Assumptions Typing_subst_idx.
 Print Assumptions hastype_weaken_idx.

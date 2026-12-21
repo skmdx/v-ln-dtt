@@ -2,6 +2,7 @@
 theories/Torsor.v
 theories/Syntax.v
 theories/Reduction.v
+theories/Levels.v
 theories/Typing.v
 theories/Modalities.v
 theories/Metatheory.v
