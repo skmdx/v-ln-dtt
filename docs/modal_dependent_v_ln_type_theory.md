@@ -58,9 +58,11 @@ $$
 $$
 
 $$
-\frac{\Phi : (\Lambda^\Pi_{\mathrm{LN}})^* \quad \ell : \mathbb{N}}{{}^\Phi \mathcal{U}_\ell : \Lambda^\Pi_{\mathrm{LN}}} \text{ sort} \qquad
+\frac{\Phi : (\Lambda^\Pi_{\mathrm{LN}})^* \quad b \in \{0, \omega\}}{{}^\Phi \underline{b} : \Lambda^\Pi_{\mathrm{LN}}} \text{ lvl} \qquad
+\frac{\Phi : (\Lambda^\Pi_{\mathrm{LN}})^* \quad \mathrm{op} \in \{(-)^+, \mathcal{U}, \mathsf{Level}{<}\} \quad K : \Lambda^\Pi_{\mathrm{LN}}}{{}^\Phi \mathrm{op}(K) : \Lambda^\Pi_{\mathrm{LN}}} \text{ uop} \qquad
 \frac{\Phi : (\Lambda^\Pi_{\mathrm{LN}})^* \quad \Psi : (\Lambda^\Pi_{\mathrm{LN}})^* \quad B : \Lambda^\Pi_{\mathrm{LN}}}{{}^\Phi(\Pi^\Psi B) : \Lambda^\Pi_{\mathrm{LN}}} \text{ pi}
 $$
+（具体自然数レベル $n$ は $\underline{n} := (\cdots (\underline{0})^+ \cdots)^+$、超限レベル $\omega + n$ は $\underline{\omega + n} := (\cdots (\underline{\omega})^+ \cdots)^+$、具体宇宙は ${}^\Phi \mathcal{U}_n := {}^\Phi \mathcal{U}(\underline{n})$ の略記とする。`lvl` および `uop` はいずれも追加の簡約規則を持たない値構成子である。）
 
 すべての式 $M : \Lambda^\Pi_{\mathrm{LN}}$ に対し，先頭の束縛テレスコープを $\overline{M} := \Phi$，その長さを $|M| := |\Phi| \in \mathbb{N}$ と定める．先頭テレスコープ $\Phi$ および $\Pi$ のドメイン列 $\Psi$ が導入する束縛変数は**すべて局所 index 軸（`bvar`）によって参照され**，外側の自由パラメータ環境を参照するときにのみ `fvar` が用いられる．
 
@@ -73,7 +75,8 @@ $$
 \Phi \odot ({}^\Psi \mathsf{b}(y)) &:= {}^{\Phi \cdot \Psi} \mathsf{b}(y) &
 \Phi \odot ({}^\Psi \mathsf{f}(x)) &:= {}^{\Phi \cdot \Psi} \mathsf{f}(x) &
 \Phi \odot ({}^\Psi(N\ P)) &:= {}^{\Phi \cdot \Psi}(N\ P) \\
-\Phi \odot ({}^\Psi \mathcal{U}_\ell) &:= {}^{\Phi \cdot \Psi} \mathcal{U}_\ell &
+\Phi \odot ({}^\Psi \underline{b}) &:= {}^{\Phi \cdot \Psi} \underline{b} &
+\Phi \odot ({}^\Psi \mathrm{op}(K)) &:= {}^{\Phi \cdot \Psi} \mathrm{op}(K) &
 \Phi \odot ({}^\Psi(\Pi^\Xi B)) &:= {}^{\Phi \cdot \Psi}(\Pi^\Xi B)
 \end{align*}
 $$
@@ -102,12 +105,12 @@ Index 軸の引き上げは `bvar` のみに，Level 軸のシフトと引き上
 1. **Index 引き上げ（局所弱化）$M^{\uparrow m}_c$**（$m, c \in \mathbb{N}$）：
    $()^{\uparrow m}_c := ()$，$(A\Theta')^{\uparrow m}_c := (A^{\uparrow m}_c)(\Theta'^{\uparrow m}_{c+1})$ とし，$\Theta' := \Theta^{\uparrow m}_c$ とおくと，
    $$({}^\Theta \mathsf{b}(y))^{\uparrow m}_c := \begin{cases} {}^{\Theta'} \mathsf{b}(y) & (y < c + |\Theta|) \\ {}^{\Theta'} \mathsf{b}(y + m) & (y \ge c + |\Theta|) \end{cases}, \qquad ({}^\Theta \mathsf{f}(x))^{\uparrow m}_c := {}^{\Theta'} \mathsf{f}(x)$$
-   $$({}^\Theta(P\ Q))^{\uparrow m}_c := {}^{\Theta'}(P^{\uparrow m}_{c+|\Theta|}\ Q^{\uparrow m}_{c+|\Theta|}), \quad ({}^\Theta \mathcal{U}_\ell)^{\uparrow m}_c := {}^{\Theta'} \mathcal{U}_\ell, \quad ({}^\Theta(\Pi^\Psi B))^{\uparrow m}_c := {}^{\Theta'}(\Pi^{\Psi^{\uparrow m}_{c+|\Theta|}}\ B^{\uparrow m}_{c+|\Theta|+|\Psi|})$$
+   $$({}^\Theta(P\ Q))^{\uparrow m}_c := {}^{\Theta'}(P^{\uparrow m}_{c+|\Theta|}\ Q^{\uparrow m}_{c+|\Theta|}), \quad ({}^\Theta \underline{b})^{\uparrow m}_c := {}^{\Theta'} \underline{b}, \quad ({}^\Theta \mathrm{op}(K))^{\uparrow m}_c := {}^{\Theta'} \mathrm{op}(K^{\uparrow m}_{c+|\Theta|}), \quad ({}^\Theta(\Pi^\Psi B))^{\uparrow m}_c := {}^{\Theta'}(\Pi^{\Psi^{\uparrow m}_{c+|\Theta|}}\ B^{\uparrow m}_{c+|\Theta|+|\Psi|})$$
 2. **Level 右シフト作用 $M^k$**（$k \in \mathbb{Z}$）：テレスコープには要素ごとに $\Phi^k$ を適用し，
-   $$({}^\Phi \mathsf{b}(y))^k := {}^{\Phi^k} \mathsf{b}(y), \quad ({}^\Phi \mathsf{f}(x))^k := {}^{\Phi^k} \mathsf{f}(x + k), \quad ({}^\Phi(N\ P))^k := {}^{\Phi^k}(N^k\ P^k), \quad ({}^\Phi \mathcal{U}_\ell)^k := {}^{\Phi^k} \mathcal{U}_\ell, \quad ({}^\Phi(\Pi^\Psi B))^k := {}^{\Phi^k}(\Pi^{\Psi^k} B^k)$$
+   $$({}^\Phi \mathsf{b}(y))^k := {}^{\Phi^k} \mathsf{b}(y), \quad ({}^\Phi \mathsf{f}(x))^k := {}^{\Phi^k} \mathsf{f}(x + k), \quad ({}^\Phi(N\ P))^k := {}^{\Phi^k}(N^k\ P^k), \quad ({}^\Phi \underline{b})^k := {}^{\Phi^k} \underline{b}, \quad ({}^\Phi \mathrm{op}(K))^k := {}^{\Phi^k} \mathrm{op}(K^k), \quad ({}^\Phi(\Pi^\Psi B))^k := {}^{\Phi^k}(\Pi^{\Psi^k} B^k)$$
 3. **Level 引き上げ（途中パラメータ挿入）$M^{[r]}_x$**（$r \in \mathbb{N},\ x \in \mathbb{D}$）：テレスコープにも同じ閾値 $x$ のまま要素ごとに $\Theta^{[r]}_x$ を適用し，$\tilde{\Theta} := \Theta^{[r]}_x$ とおくと，
    $$({}^\Theta \mathsf{b}(y))^{[r]}_x := {}^{\tilde{\Theta}} \mathsf{b}(y), \qquad ({}^\Theta \mathsf{f}(z))^{[r]}_x := \begin{cases} {}^{\tilde{\Theta}} \mathsf{f}(z) & (z < x) \\ {}^{\tilde{\Theta}} \mathsf{f}(z + r) & (x \le z) \end{cases}$$
-   であり，`app`・`sort`・`pi` に対しても閾値 $x$ を変えずに全部分式へ再帰する．
+   であり，`app`・`lvl`・`uop`・`pi` に対しても閾値 $x$ を変えずに全部分式へ再帰する．
 
 **基本不変性と直交可換則**：
 * **直交可換性**：任意の式 $M$ に対し，$(M^{\uparrow m}_c)^k \equiv (M^k)^{\uparrow m}_c$ および $(M^{\uparrow m}_c)^{[r]}_x \equiv (M^{[r]}_x)^{\uparrow m}_c$ が無条件に成り立つ．
@@ -126,7 +129,8 @@ Index 軸の引き上げは `bvar` のみに，Level 軸のシフトと引き上
    \mathrm{sub\_idx}(P, k, {}^\Theta \mathsf{f}(x)) := {}^{\Theta'} \mathsf{f}(x)$$
    $$\begin{aligned}
    \mathrm{sub\_idx}(P, k, {}^\Theta(M\ N)) &:= {}^{\Theta'}\big(\mathrm{sub\_idx}(P, k + |\Theta|, M)\ \mathrm{sub\_idx}(P, k + |\Theta|, N)\big) \\
-   \mathrm{sub\_idx}(P, k, {}^\Theta \mathcal{U}_\ell) &:= {}^{\Theta'} \mathcal{U}_\ell \\
+   \mathrm{sub\_idx}(P, k, {}^\Theta \underline{b}) &:= {}^{\Theta'} \underline{b}, \qquad
+   \mathrm{sub\_idx}(P, k, {}^\Theta \mathrm{op}(K)) := {}^{\Theta'} \mathrm{op}(\mathrm{sub\_idx}(P, k + |\Theta|, K)) \\
    \mathrm{sub\_idx}(P, k, {}^\Theta(\Pi^\Psi B)) &:= \mathrm{mk\_pi}\big(\Theta',\ \mathrm{sub\_idx\_tele}(P, k + |\Theta|, \Psi),\ \mathrm{sub\_idx}(P, k + |\Theta| + |\Psi|, B)\big)
    \end{aligned}$$
    特に**代入される引数 $P$ が Locally Closed（$n = 0$）であるとき，$P^{\uparrow (k + |\Theta|)}_0 \equiv P$ となるため代入時の引数引き上げ走査は一切発生しない**．$|M| > 0$（$\overline{M} = A\Psi$）に対する二項関数適用 $M @ P$ は，5種すべてのノードに対して $({}^{A\Psi} \text{head}) @ P := \mathrm{sub\_idx}(P, 0, {}^\Psi \text{head})$ で一様に定義される．
@@ -139,14 +143,14 @@ Index 軸の引き上げは `bvar` のみに，Level 軸のシフトと引き上
    \Theta^\star \odot P & (z = x) \\
    {}^{\Theta^\star} \mathsf{f}(z - 1) & (z > x)
    \end{cases}$$
-   とし，`app`・`sort` は単純再帰，`pi` は $\mathrm{mk\_pi}(\Theta^\star, \Psi^\star, \mathrm{sub\_lvl}(P, x, B))$ で定義する．
+   とし，`app`・`lvl`・`uop` は単純再帰，`pi` は $\mathrm{mk\_pi}(\Theta^\star, \Psi^\star, \mathrm{sub\_lvl}(P, x, B))$ で定義する．
 
 3. **軸間同型ブリッジ `open` と `close`**：
    Index 束縛1段を新しい自由パラメータ $\mathsf{f}(i)$ として開く操作 $\mathrm{open}(i, R)$ は，独立のプリミティブではなく既存の $\mathrm{sub\_idx}$ の特殊ケースそのものである．逆の抽象化 $\mathrm{close}(i, k, Q)$ と合わせ，以下で定まる．
    $$\mathrm{open}(i, R) := \mathrm{sub\_idx}\big({}^{()} \mathsf{f}(i),\; 0,\; R\big)$$
    $$\mathrm{close}(i, k, {}^\Theta \mathsf{f}(z)) := \begin{cases} {}^{\Theta'} \mathsf{b}(k + |\Theta|) & (z = i) \\ {}^{\Theta'} \mathsf{f}(z) & (z \neq i) \end{cases}, \qquad
    \mathrm{close}(i, k, {}^\Theta \mathsf{b}(y)) := \begin{cases} {}^{\Theta'} \mathsf{b}(y) & (y < k + |\Theta|) \\ {}^{\Theta'} \mathsf{b}(y + 1) & (y \ge k + |\Theta|) \end{cases}$$
-   （ここで $\Theta'$ は要素ごとに $k$ を $+1$ ずつ増やして適用した列であり，`app` は $k + |\Theta|$ で再帰，`sort` は ${}^{\Theta'} \mathcal{U}_\ell$，`pi` は $\Psi$ を $k + |\Theta|$ から，$B$ を $k + |\Theta| + |\Psi|$ で再帰する）．状態 $(i+1, 0)$ で整形式な任意の式 $Q$ と状態 $(i, 1)$ で整形式な任意の $\mathrm{mk\_pi}$ 正規式 $R$ に対し，**$\mathrm{open}(i, \mathrm{close}(i, 0, Q)) \equiv Q$ かつ $\mathrm{close}(i, 0, \mathrm{open}(i, R)) \equiv R$** が厳密に成り立つ．
+   （ここで $\Theta'$ は要素ごとに $k$ を $+1$ ずつ増やして適用した列であり，`app`・`uop` は $k + |\Theta|$ で再帰，`lvl` は ${}^{\Theta'} \underline{b}$，`pi` は $\Psi$ を $k + |\Theta|$ から，$B$ を $k + |\Theta| + |\Psi|$ で再帰する）．状態 $(i+1, 0)$ で整形式な任意の式 $Q$ と状態 $(i, 1)$ で整形式な任意の $\mathrm{mk\_pi}$ 正規式 $R$ に対し，**$\mathrm{open}(i, \mathrm{close}(i, 0, Q)) \equiv Q$ かつ $\mathrm{close}(i, 0, \mathrm{open}(i, R)) \equiv R$** が厳密に成り立つ．
 
 ## 4. 2軸依存型体系 $\mathbf{V}^\Pi_{\mathrm{LN}}$ の型規則・計算規則とメタ性質
 
@@ -162,88 +166,61 @@ Index 軸の引き上げは `bvar` のみに，Level 軸のシフトと引き上
   * **局所束縛変数参照**：$0 \le y < |\Delta|$ に対し，Index 軸のみで $y + 1$ 段引き上げる：
     $$\mathrm{lookup\_idx}\big((\Delta', B),\ 0\big) := B^{\uparrow 1}_0, \qquad \mathrm{lookup\_idx}\big((\Delta', B),\ y + 1\big) := \big(\mathrm{lookup\_idx}(\Delta',\ y)\big)^{\uparrow 1}_0$$
 
-### 4.2 $\mathbf{V}^\Pi_{\mathrm{LN}}$ の相互帰納的推論規則
+### 4.2 非 fibrant 有界レベル順序・累積部分型・$\mathbf{V}^\Pi_{\mathrm{LN}}$ の推論規則
 
-以下の6種類の判断の相互帰納法として定義する（可述的な宇宙階層を示す．$\mathcal{U}_0$ を非可述ソートとする変種 $\mathbf{V}^{\mathrm{CC}}_{\mathrm{LN}}$ では，`pi`・`pi-cong` の宇宙レベルを $\ell_B = 0$ のとき $0$，それ以外のとき $\max(\ell_\Psi, \ell_B)$ に置き換える）．
+宇宙レベルは **非 fibrant な有界ドメイン $\mathsf{Level}{<}\,u$（$0 < u$）** として導入し，型付け判断 `HasType` から完全に独立した 2 つの前段階関係（レベル前順序と 2 規則累積部分型）を先に定める．
 
-1. 環境の整形式性：$\vdash_{(i, n)} (\Gamma \mid \Delta) \text{ ctx}$
-2. 環境の定義的等式：$\vdash_{(i, n)} (\Gamma \mid \Delta) = (\Gamma' \mid \Delta') \text{ ctx}$
-3. テレスコープの整形式性：$\Gamma \mid \Delta \vdash_{(i, n)} \Phi \text{ tele} : \ell$
-4. 項・型の型付け判断：$\Gamma \mid \Delta \vdash_{(i, n)} M : T$
-5. 項・型の定義的等式判断：$\Gamma \mid \Delta \vdash_{(i, n)} M = N : T$
-6. テレスコープの定義的等式：$\Gamma \mid \Delta \vdash_{(i, n)} \Phi = \Phi' \text{ tele} : \ell$
+#### 4.2.1 独立したレベル前順序（`LvlWf`, `LvlLe`, `LvlLt`）と 2 規則累積部分型（`Cumul`）
 
-**環境形成規則およびテレスコープ形成規則**
+1. **整形式レベル式 $\Gamma \mid \Delta \vdash_{(i, n)} k\ \mathsf{lvl}$**：`0`, `ω`, `k⁺` および文脈 $(\Gamma \mid \Delta)$ で $\mathsf{Level}{<}\,u$ 型を持つ変数 `bvar(y)` / `fvar(x)` からなる純粋な正規形部分構文（すべての `LvlWf` 式は並列簡約正規形であり，$k_1 \equiv k_2 \implies k_1 = k_2$）．
+2. **順序数評価上の前順序 $\le_{\Gamma \mid \Delta}$ / $<_{\Gamma \mid \Delta}$**：順序数 $\omega \cdot 2$（`ord2`）上で文脈内の全制約 $x < u$・$y < u$ を満たすすべての評価 $(F, B)$ において $\llbracket k \rrbracket \le \llbracket \ell \rrbracket$（resp. $\llbracket k \rrbracket < \llbracket \ell \rrbracket$）が成り立つこととして定義する．すべての整形式文脈は全ゼロ評価 $(0, 0)$ を許容するため，任意の開文脈でも非反射律 $\neg(k <_{\Gamma \mid \Delta} k)$ が成立する．
+3. **2 規則累積部分型 $\Gamma \mid \Delta \vdash_{(i, n)} A \preceq B$（`Cumul`）**：
+   $$
+   \frac{A \equiv B}{\Gamma \mid \Delta \vdash_{(i, n)} A \preceq B} \text{ cum-conv} \qquad
+   \frac{A \equiv {}^{()}\mathcal{U}(k) \quad \Gamma \mid \Delta \vdash_{(i, n)} k \le \ell \quad {}^{()}\mathcal{U}(\ell) \equiv B}{\Gamma \mid \Delta \vdash_{(i, n)} A \preceq B} \text{ cum-u}
+   $$
+   `HasType` に一切依存せず推移律・$\mathcal{U}$ 逆転・$\Pi$ 単射性・代入保存が成立する．
 
-自由パラメータの拡張 `c-lvl` は **Locally Closed 状態（$\Delta = \cdot,\ n = 0$）** で行い，局所束縛の拡張 `c-idx` は任意の $(\Gamma \mid \Delta)$ 上で行う．
+#### 4.2.2 相互帰納的判断（`WfCtx`, `WfDomAt`, `HasType` 10 規則, `WfTele`, `DefEq`）
 
-$$
-\frac{}{\vdash_{(i, 0)} (\emptyset_i \mid \cdot) \text{ ctx}} \text{ c-emp} \qquad
-\frac{\vdash_{(i, 0)} (\Gamma \mid \cdot) \text{ ctx} \quad r \in \mathbb{N}}{\vdash_{(i+r, 0)} (\mathrm{pad}_r(\Gamma) \mid \cdot) \text{ ctx}} \text{ c-pad}
-$$
+1. **環境とドメインの整形式性（$\mathsf{Level}{<}\,u$ は非 fibrant であり，どの $\mathcal{U}(k)$ にも属さない）**：
+   $$
+   \frac{\Gamma \mid \Delta \vdash_{(i, n)} A : {}^{()}\mathcal{U}(k)}{\Gamma \mid \Delta \vdash_{(i, n)} A\ \mathsf{dom}_k} \text{ dom-ty} \qquad
+   \frac{\vdash_{(i, n)} (\Gamma \mid \Delta)\ \mathrm{ctx} \quad \Gamma \mid \Delta \vdash_{(i, n)} 0 < u \quad \Gamma \mid \Delta \vdash_{(i, n)} k\ \mathsf{lvl}}{\Gamma \mid \Delta \vdash_{(i, n)} {}^{()}(\mathsf{Level}{<}\,u)\ \mathsf{dom}_k} \text{ dom-lvl}
+   $$
+   条件 $0 < u$ により空な $\mathsf{Level}{<}\,0$ はドメインとして不適格となり，すべての有効な $\mathsf{Level}{<}\,u$ は必ず $0$ を要素に持つ．環境拡張 `c-lvl`・`c-idx` およびテレスコープ `t-cons` はいずれも $A\ \mathsf{dom}_k$ を前提とする．
 
-$$
-\frac{\vdash_{(i, 0)} (\Gamma \mid \cdot) \text{ ctx} \quad \Gamma \mid \cdot \vdash_{(i, 0)} A : {}^{()} \mathcal{U}_\ell}{\vdash_{(i+1, 0)} (\Gamma, i \mapsto A \mid \cdot) \text{ ctx}} \text{ c-lvl} \qquad
-\frac{\vdash_{(i, n)} (\Gamma \mid \Delta) \text{ ctx} \quad \Gamma \mid \Delta \vdash_{(i, n)} B : {}^{()} \mathcal{U}_\ell}{\vdash_{(i, n+1)} (\Gamma \mid \Delta, B) \text{ ctx}} \text{ c-idx}
-$$
+2. **型付け判断 $\Gamma \mid \Delta \vdash_{(i, n)} M : T$（10 規則）**：
+   - `h-bvar` / `h-fvar`：局所束縛変数および自由パラメータ参照（従来通りシフトゼロ）
+   - `h-lvl`：$\vdash (\Gamma \mid \Delta)\ \mathrm{ctx} \land k <_{\Gamma \mid \Delta} u \implies \Gamma \mid \Delta \vdash k : {}^{()}(\mathsf{Level}{<}\,u)$
+   - `h-univ`：$\vdash (\Gamma \mid \Delta)\ \mathrm{ctx} \land k <_{\Gamma \mid \Delta} \ell \implies \Gamma \mid \Delta \vdash {}^{()}\mathcal{U}(k) : {}^{()}\mathcal{U}(\ell)$（宇宙レベルが上位宇宙 $\ell$ に束縛される強累積宇宙形成）
+   - `h-bind`：$A\ \mathsf{dom}_{k_a} \land (\Gamma \mid \Delta, A \vdash B : {}^{()}\mathcal{U}(k_b)) \land (\Gamma \mid \Delta, A \vdash b : B) \implies \Gamma \mid \Delta \vdash {}^{[A]} b : \Pi^{(A)} B$（コドメイン $B$ は fibrant に限るため $A \to \mathsf{Level}{<}\,u$ は排除される）
+   - `h-prod`：$A\ \mathsf{dom}_k \land (\Gamma \mid \Delta, A \vdash B : {}^{()}\mathcal{U}(k^{\uparrow 1}_0)) \implies \Gamma \mid \Delta \vdash \Pi^{(A)} B : {}^{()}\mathcal{U}(k)$（上限演算子 `⊔` なしの単一レベル閉包；非 fibrant な $\mathsf{Level}{<}\,u$ をドメインとする多相型 $\Pi (\alpha : \mathsf{Level}{<}\,u).\, B$ 自体は $\mathcal{U}(u)$ に属する fibrant 型になる）
+   - `h-app`：$M : \Pi^{(A)} B \land P : A \implies {}^{()}(M\ P) : \mathrm{sub\_idx}(P, 0, B)$
+   - `h-lc` / `h-unbox`：fibrant 型 $T : \mathcal{U}(k)$ を持つ局所閉項 / 完全閉項の $O(1)$ シール導入
+   - `ty-cumul`：$M : A \land A \preceq B \land B : {}^{()}\mathcal{U}(k) \implies M : B$（`conv` と強累積性を 1 規則に統合）
 
-$$
-\frac{\vdash_{(i, n)} (\Gamma \mid \Delta) \text{ ctx}}{\Gamma \mid \Delta \vdash_{(i, n)} () \text{ tele} : 0} \text{ t-nil} \qquad
-\frac{\Gamma \mid \Delta \vdash_{(i, n)} A : {}^{()} \mathcal{U}_{\ell_1} \quad \Gamma \mid \Delta, A \vdash_{(i, n+1)} \Phi' \text{ tele} : \ell_2}{\Gamma \mid \Delta \vdash_{(i, n)} A\Phi' \text{ tele} : \max(\ell_1, \ell_2)} \text{ t-cons}
-$$
-
-**型付け規則**
-
-$$
-\frac{\Gamma \mid \Delta \vdash_{(i, n)} \Phi \text{ tele} : \ell \quad \mathrm{lookup\_idx}((\Delta, \Phi),\ y) = T}{\Gamma \mid \Delta \vdash_{(i, n)} {}^\Phi \mathsf{b}(y) : \Pi^\Phi T} \text{ bvar} \qquad
-\frac{\Gamma \mid \Delta \vdash_{(i, n)} \Phi \text{ tele} : \ell \quad x < i \quad \Gamma(x) = A_x}{\Gamma \mid \Delta \vdash_{(i, n)} {}^\Phi \mathsf{f}(x) : \Pi^\Phi A_x} \text{ fvar}
-$$
-
-$$
-\frac{\Gamma \mid \Delta \vdash_{(i, n)} \Phi \text{ tele} : \ell \quad \Gamma \mid \Delta, \Phi \vdash_{(i, n+|\Phi|)} M : \Pi^{(A)} B \quad \Gamma \mid \Delta, \Phi \vdash_{(i, n+|\Phi|)} P : A}{\Gamma \mid \Delta \vdash_{(i, n)} {}^\Phi(M\ P) : \Pi^\Phi\big(\mathrm{sub\_idx}(P,\ 0,\ B)\big)} \text{ app}
-$$
-
-$$
-\frac{\Gamma \mid \Delta \vdash_{(i, n)} \Phi \text{ tele} : \ell_\Phi}{\Gamma \mid \Delta \vdash_{(i, n)} {}^\Phi \mathcal{U}_\ell : \Pi^\Phi\big({}^{()} \mathcal{U}_{\ell + 1}\big)} \text{ sort}
-$$
-
-$$
-\frac{\Psi \neq () \quad \Gamma \mid \Delta \vdash_{(i, n)} \Phi \text{ tele} : \ell_\Phi \quad \Gamma \mid \Delta, \Phi \vdash_{(i, n+|\Phi|)} \Psi \text{ tele} : \ell_\Psi \quad \Gamma \mid \Delta, \Phi, \Psi \vdash_{(i, n+|\Phi|+|\Psi|)} B : {}^{()} \mathcal{U}_{\ell_B}}{\Gamma \mid \Delta \vdash_{(i, n)} \mathrm{mk\_pi}(\Phi, \Psi, B) : \Pi^\Phi\big({}^{()} \mathcal{U}_{\max(\ell_\Psi, \ell_B)}\big)} \text{ pi}
-$$
-
-$$
-\frac{\Gamma \mid \Delta \vdash_{(i, n)} M : A \quad \Gamma \mid \Delta \vdash_{(i, n)} A = B : {}^{()} \mathcal{U}_\ell}{\Gamma \mid \Delta \vdash_{(i, n)} M : B} \text{ conv} \qquad
-\frac{\Gamma \mid \Delta \vdash_{(i, n)} M : T \quad \vdash_{(i, n)} (\Gamma \mid \Delta) = (\Gamma' \mid \Delta') \text{ ctx}}{\Gamma' \mid \Delta' \vdash_{(i, n)} M : T} \text{ ctx-conv}
-$$
-
-**等式計算規則（$(\alpha)$・独立の $(\xi)$・`open`/`close` 往復はすべて不要）**
-
-同値律・型変換律・環境変換律・各ノードとテレスコープの合同規則（`pi` は平坦化正規形を保つ `pi-cong`）に加え，計算は単一の $(\beta)$ 規則のみで直接行われる．
-
-$$
-\frac{\Psi \neq () \quad \Gamma \mid \Delta \vdash_{(i, n)} \Phi = \Phi' \text{ tele} : \ell_\Phi \quad \Gamma \mid \Delta, \Phi \vdash_{(i, n+|\Phi|)} \Psi = \Psi' \text{ tele} : \ell_\Psi \quad \Gamma \mid \Delta, \Phi, \Psi \vdash_{(i, n+|\Phi|+|\Psi|)} B = B' : {}^{()} \mathcal{U}_{\ell_B}}{\Gamma \mid \Delta \vdash_{(i, n)} \mathrm{mk\_pi}(\Phi, \Psi, B) = \mathrm{mk\_pi}(\Phi', \Psi', B') : \Pi^\Phi\big({}^{()} \mathcal{U}_{\max(\ell_\Psi, \ell_B)}\big)} \text{ pi-cong}
-$$
-
-$$
-\frac{\Gamma \mid \Delta \vdash_{(i, n)} \Phi \text{ tele} : \ell \quad \Gamma \mid \Delta, \Phi \vdash_{(i, n+|\Phi|)} M : \Pi^{(A)} B \quad \Gamma \mid \Delta, \Phi \vdash_{(i, n+|\Phi|)} P : A \quad |M| > 0}{\Gamma \mid \Delta \vdash_{(i, n)} {}^\Phi(M\ P) = \Phi \odot (M @ P) : \Pi^\Phi\big(\mathrm{sub\_idx}(P,\ 0,\ B)\big)} \ (\beta)
-$$
+3. **定義的等式判断 `DefEq`**：`eq-cumul`・$(\beta)$・$(\eta)$・シール展開等式・各合同規則により両端の型保存（`defeq_typed`）を満たす．
 
 ### 4.3 基本メタ定理と具体例
 
-1. **型整形式性（Type Validity）と対角 Level シフト同変性**：
-   * $\Gamma \mid \Delta \vdash_{(i, n)} M : T$ ならば $\vdash_{(i, n)} (\Gamma \mid \Delta) \text{ ctx}$ かつある $\ell$ で $\Gamma \mid \Delta \vdash_{(i, n)} T : {}^{()} \mathcal{U}_\ell$．
-   * 任意の $k \in \mathbb{Z}$ に対し，$\Gamma \mid \Delta \vdash_{(i, n)} M : T \iff \Gamma^k \mid \Delta^k \vdash_{(i+k, n)} M^k : T^k$．特に $\emptyset_i \mid \Delta \vdash_{(i, n)} M : T$（Parameter-Free 判断）では $M^k \equiv M,\ T^k \equiv T,\ \Delta^k \equiv \Delta$ となり，判断自体が基点 $i \in \mathbb{D}$ に一切依存しない．
+1. **型整形式性（Type Validity）・非 fibrant 性・自己包含宇宙の不可能性**：
+   * $\Gamma \mid \Delta \vdash_{(i, n)} M : T$ ならば $\vdash_{(i, n)} (\Gamma \mid \Delta) \text{ ctx}$ かつある $k$ で $\Gamma \mid \Delta \vdash_{(i, n)} T\ \mathsf{dom}_k$（特に非レベル型なら $T : {}^{()}\mathcal{U}(k)$）．
+   * **非 fibrant 性（`nonfibrant_levellt`）・非空性（`inhabited_levellt`）・レベルコドメイン不在（`no_level_codomain`）**：いかなる文脈でも $\mathsf{Level}{<}\,u : \mathcal{U}(k)$ および $\Pi^{(A)}(\mathsf{Level}{<}\,u)$ は型付け不能であり，すべての有効な $\mathsf{Level}{<}\,u$ は $0$ を要素に持つ．
+   * **開文脈での Girard 循環不可能性（`no_self_universe`）**：任意の整形式文脈（開文脈含む）において $\neg(\Gamma \mid \Delta \vdash_{(i, n)} {}^{()}\mathcal{U}(k) : {}^{()}\mathcal{U}(k))$．
+   * 任意の $k \in \mathbb{Z}$ に対し，$\Gamma \mid \Delta \vdash_{(i, n)} M : T \iff \Gamma^k \mid \Delta^k \vdash_{(i+k, n)} M^k : T^k$．特に $\emptyset_i \mid \Delta \vdash_{(i, n)} M : T$（Parameter-Free 判断）では判断自体が基点 $i \in \mathbb{D}$ に一切依存しない．
 2. **両軸の依存弱化定理（右端パラメータ拡張のゼロコスト性）**：
-   * **Level 右端拡張（変換ゼロ）**：$\Gamma \mid \Delta \vdash_{(i, n)} M : T$ かつ $\vdash_{(j, 0)} (\Gamma' \mid \cdot) \text{ ctx}$ が $\Gamma \subseteq \Gamma'$（$i \le j$，既存の $x < i$ で $\Gamma'(x) = \Gamma(x)$）を満たすならば，**式を一切書き換えることなく** $\Gamma' \mid \Delta \vdash_{(j, n)} M : T$ が成り立つ．
-   * **Index 挿入弱化**：$\Gamma \mid \Delta \vdash_{(i, n)} \Xi \text{ tele} : \ell$（$|\Xi| = m$）かつ $|\Upsilon| = c$ のとき，$\Gamma \mid \Delta, \Upsilon \vdash_{(i, n+c)} P : T$ ならば $\Gamma \mid \Delta, \Xi, \Upsilon^{\uparrow m}_0 \vdash_{(i, n+m+c)} P^{\uparrow m}_c : T^{\uparrow m}_c$．特に $n = c = 0$（$P, T$ が Locally Closed）ならば $P^{\uparrow m}_0 \equiv P,\ T^{\uparrow m}_0 \equiv T$ となり，任意の局所環境 $\Delta'$ 下でそのまま $\Gamma \mid \Delta' \vdash_{(i, |\Delta'|)} P : T$ が成り立つ．
-3. **両軸の依存代入定理と軸間同型定理**：
-   * **Index 代入**：$\Gamma \mid \Delta \vdash_{(i, n)} P : A$ かつ $\Gamma \mid \Delta, A, \Xi \vdash_{(i, n+1+k)} Q : T$（$|\Xi| = k$）ならば，$\Gamma \mid \Delta, \mathrm{sub\_idx\_tele}(P, 0, \Xi) \vdash_{(i, n+k)} \mathrm{sub\_idx}(P, k, Q) : \mathrm{sub\_idx}(P, k, T)$．
-   * **Level 代入（シフトゼロ代入）**：$x < i$，$\Gamma(x) = A$ かつ $(\Gamma|_{< x} \mid \cdot) \vdash_{(x, 0)} P : A$ のとき，座標 $x$ を消去して後続パラメータを1つ左へ詰めた環境 $\Gamma[x := P] \in \mathbf{LCtx}_{i-1}$（$w < x$ で $\Gamma(w)$，$x \le w < i-1$ で $\mathrm{sub\_lvl}(P, x, \Gamma(w+1))$）および要素ごとに代入した $\Delta^\star := \mathrm{map}(\mathrm{sub\_lvl}(P, x, -), \Delta)$ を定めると，$(\Gamma \mid \Delta) \vdash_{(i, n)} Q : T$ ならば $(\Gamma[x := P] \mid \Delta^\star) \vdash_{(i-1, n)} \mathrm{sub\_lvl}(P, x, Q) : \mathrm{sub\_lvl}(P, x, T)$．
-   * **軸間同型（`open` $\leftrightarrow$ `close`）**：$\Gamma \mid \cdot \vdash_{(i, 0)} A : {}^{()} \mathcal{U}_\ell$ のもとで，判断 $(\Gamma, i \mapsto A \mid \cdot) \vdash_{(i+1, 0)} Q : T$ と判断 $(\Gamma \mid A) \vdash_{(i, 1)} R : U$ は $R = \mathrm{close}(i, 0, Q)$・$Q = \mathrm{open}(i, R)$ によって1対1に対応する．
-
-**計算例（両軸ともにシフトがゼロになる高階型族適用）**：
-* 高階型族 $\mathrm{Endo} := {}^{({}^{()} \mathcal{U}_0)}\big(\Pi^{({}^{()} \mathsf{b}(0))} ({}^{()} \mathsf{b}(1))\big)$ は始点ラベルも自由パラメータも持たず，任意の深さ $(i, n)$ で同一の構文木である．
-* 自由パラメータ環境 $\Gamma = (-1 \mapsto {}^{()} \mathcal{U}_0) \in \mathbf{LCtx}_0$ 上の自由型パラメータ $T := {}^{()} \mathsf{f}(-1)$（Locally Closed）に対し $\mathrm{Endo} @ T$ を計算すると，$T^{\uparrow 1}_0 \equiv T$ であるため **$T$ は一度もシフトされず**，$\mathrm{Endo} @ T \equiv {}^{()}(\Pi^{(T)} T)$，さらに $\mathrm{Endo} @ (\mathrm{Endo} @ T) \equiv {}^{()}\big(\Pi^{({}^{()}(\Pi^{(T)} T),\; T)} T\big)$ へと直接平坦化簡約される（Level 単体版で起きた始点シフトも，Index 単体版で起きた $T$ の番号シフト $0 \mapsto 1 \mapsto 2$ も一切発生しない）．
+   * **Level 右端拡張（変換ゼロ）**：$\Gamma \mid \Delta \vdash_{(i, n)} M : T$ かつ $\vdash_{(j, 0)} (\Gamma' \mid \cdot) \text{ ctx}$ が $\Gamma \subseteq \Gamma'$（$i \le j$）を満たすならば，**式を一切書き換えることなく** $\Gamma' \mid \Delta \vdash_{(j, n)} M : T$ が成り立つ．
+   * **Index 挿入弱化**：$\Gamma \mid \Delta \vdash_{(i, n)} \Xi \text{ tele}$（$|\Xi| = m$）かつ $|\Upsilon| = c$ のとき，$\Gamma \mid \Delta, \Upsilon \vdash_{(i, n+c)} P : T$ ならば $\Gamma \mid \Delta, \Xi, \Upsilon^{\uparrow m}_0 \vdash_{(i, n+m+c)} P^{\uparrow m}_c : T^{\uparrow m}_c$．特に $n = c = 0$（Locally Closed）ならばシフトゼロで任意の局所環境へ弱化できる．
+3. **両軸の依存代入定理・主語簡約・軸間同型定理**：
+   * **Index 代入・Level 代入（シフトゼロ代入）・主語簡約（`subject_reduction_pstep`/`msteps`/`step`）** がすべて無条件に成立する．
+   * **軸間同型（`open` $\leftrightarrow$ `close`）**：fibrant 仮定 $\Gamma \mid \cdot \vdash_{(i, 0)} A : {}^{()}\mathcal{U}(k)$ のもとで，`TLc` シール安全性条件付きで $(\Gamma, i \mapsto A \mid \cdot) \vdash_{(i+1, 0)} Q : T$ と $(\Gamma \mid A) \vdash_{(i, 1)} R : U$ が `open`/`close` で 1 対 1 に対応し（`typing_isomorphism`），非 fibrant レベル束縛 $\mathsf{Level}{<}\,u$（$0 < u$）についても `hastype_open_lvl` が成り立つ．
+4. **強累積性と有界レベル多相の定理・具体例**：
+   * **強累積性・基底持ち上げ・後者宇宙・$\eta$ 関数持ち上げ**：$m < k \implies \mathcal{U}_m : \mathcal{U}_k$（`usort_in_usort`），$A : \mathcal{U}(0) \implies A : \mathcal{U}(\ell)$（`cumul_zero_any`），$k < \omega \implies \mathcal{U}(k) : \mathcal{U}(k^+) : \mathcal{U}(\omega)$（`univ_succ_poly`），および $\eta$ 展開による関数コドメイン累積（`eta_cumul_codomain`）．
+   * **有限宇宙 $\mathcal{U}(u)$ 内に閉じる有界多相恒等関数と自己適用**：
+     $$\mathrm{Id\_poly\_ty}(u) := {}^{()}\big(\Pi^{(\mathsf{Level}{<}\,u,\ \mathcal{U}(\mathsf{b}(0)),\ \mathsf{b}(0))} \mathsf{b}(1)\big) : {}^{()}\mathcal{U}(u), \qquad \mathrm{I\_poly\_bounded}(u) := {}^{(\mathsf{Level}{<}\,u,\ \mathcal{U}(\mathsf{b}(0)),\ \mathsf{b}(0))} \mathsf{b}(0)$$
+     は `abs` なしの単一葉ノードのまま任意の $0 < u$（特に $u = \omega$ で全有限宇宙多相）で型付けでき（`Id_poly_ty_typed`, `I_poly_bounded_typed`, `I_poly_omega_typed`），さらに有限宇宙 $\mathcal{U}_2$ 上の自己適用 `((I_poly_bounded 2 @ 1) @ Id_poly_ty 1) @ I_poly_bounded 1` が直接計算で `I_poly_bounded 1 : Id_poly_ty 1` に一致する（`I_poly_self_app`）．
+   * **シフトゼロ高階型族適用（`Endo_twice`）**：$\mathrm{Endo} := {}^{({}^{()} \mathcal{U}_0)}\big(\Pi^{({}^{()} \mathsf{b}(0))} ({}^{()} \mathsf{b}(1))\big)$ と Locally Closed な自由型パラメータ $T := {}^{()} \mathsf{f}(x)$ に対し，$\mathrm{Endo} @ (\mathrm{Endo} @ T) \equiv {}^{()}\big(\Pi^{({}^{()}(\Pi^{(T)} T),\; T)} T\big)$ が両軸シフトゼロで直接平坦化簡約される．
 
 ## 5. 直交2軸モード理論 $\mathcal{M}_{\mathbb{D} \times \mathbb{N}}$ と Multimodal 拡張
 
