@@ -10,10 +10,11 @@
 | --- | --- |
 | [theories/Torsor.v](theories/Torsor.v) | 順序付き $\mathbb{Z}$-torsor $\mathbb{D}$ と切り捨て減算の Galois 接続 |
 | [theories/Modalities.v](theories/Modalities.v) | 4 モード $\{\mathsf{G}, \mathsf{L}, \mathsf{B}, \mathsf{O}\}$ の 2 圏 $\mathcal{M}_{\mathbb{D} \times \mathbb{N}}$、前層随伴、様相則、Artin gluing |
-| [theories/Syntax.v](theories/Syntax.v) | `abs`-free 2 軸構文（`TLvl` / `TUOp` による `0`, `ω`, `k⁺`, `U k`, `Level< u`）、2 段階封印（`TLc` / `TUnbox`）、Index/Level シフト・代入、`open_at` / `close_at` 双方向逆 |
-| [theories/Reduction.v](theories/Reduction.v) | 並列簡約 `pstep`、Tait–Martin-Löf 合流性、Church–Rosser、$\Pi$・`TLvl`・`TUOp` 単射性 |
-| [theories/Typing.v](theories/Typing.v) | 独立順序数前順序 `LvlWf`/`LvlLe`/`LvlLt`（$\omega \cdot 2$）、2 規則 `Cumul`、非 fibrant ドメイン `WfDomAt`、10 規則 `HasType` / `DefEq`、軸間同型、型妥当性、主語簡約、$n=0$ ゼロシフト $(\eta)$、有界レベル多相恒等関数と自己適用（`I_poly_bounded`, `I_poly_self_app`）、`no_self_universe` |
-| [theories/Metatheory.v](theories/Metatheory.v) | 構文前層 `SyntaxModeM` 上の様相＝構文不変条件対応と全 119 主要定理の `Print Assumptions` 検査 |
+| [theories/Syntax.v](theories/Syntax.v) | `abs`-free 2 軸構文（`TLvl` $\omega^2$ 極限階層・`TUOp` による `k⁺`/`U k`/`Level< u`・単一モード封印 `TSeal`、`tm` 計 7 構成子）、並列演算への一本化、`open_at` / `close_at` 双方向逆 |
+| [theories/Reduction.v](theories/Reduction.v) | 並列簡約 `pstep`（10 構成子）、Tait–Martin-Löf 合流性、Church–Rosser、$\Pi$・`TLvl`・`TUOp` 単射性 |
+| [theories/Levels.v](theories/Levels.v) | 文脈定義、独立順序数前順序 `ord_w2`（$\omega^2 = \mathbb{N} \times \mathbb{N}$）・`LvlWf`/`ValidVal`/`LvlLe`/`LvlLt`、2 規則 `Cumul`、輸送インターフェース `LevelMap` |
+| [theories/Typing.v](theories/Typing.v) | 非 fibrant ドメイン `WfDomAt`、9 規則 `HasType`・10 規則 `DefEq`、一般文脈射 `CtxMor`/`Typing_mor`、軸間同型、型妥当性、主語簡約、$n=0$ ゼロシフト $(\eta)$、有限・超限自己適用（`I_poly_self_app`, `I_poly_omega_self_app`）、`no_self_universe` |
+| [theories/Metatheory.v](theories/Metatheory.v) | 構文前層 `SyntaxModeM` 上の様相＝構文不変条件対応と全 123 主要定理の `Print Assumptions` 検査 |
 | [docs/modal_dependent_v_ln_type_theory.md](docs/modal_dependent_v_ln_type_theory.md) | 直交 2 軸統合体系 $\mathbf{V}^\Pi_{\mathrm{LN},\Box} + \mathcal{M}_{\mathbb{D} \times \mathbb{N}}$ の理論仕様書（本形式化の正本） |
 | [docs/modal_dependent_v_type_theory.md](docs/modal_dependent_v_type_theory.md) | de Bruijn level 単一軸版 $\mathbf{V}^\Pi + \mathcal{M}_{\mathbb{D}}$ の理論仕様書 |
 | [docs/modal_dependent_v_index_type_theory.md](docs/modal_dependent_v_index_type_theory.md) | de Bruijn index 単一軸版 $\mathbf{V}^\Pi_{\mathrm{idx}} + \mathcal{M}_{\mathbb{N}}$ の理論仕様書 |
