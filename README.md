@@ -24,6 +24,6 @@
 ## 検証
 
 ```sh
-sh verify.sh          # クリーン再構築 + rocq-proof audit/verify (--kernel --strict) + rocq check 公理ゼロ検査
+sh verify.sh          # rocq-proof verify で静的監査、クリーン再構築、公理ゼロを含むカーネル検査を実行
 sh verify.sh --fast   # 増分キャッシュを利用した同検査
 ```
